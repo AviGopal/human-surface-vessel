@@ -2,88 +2,91 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { restoreNativeGlobals, testAuth } from "./setup.ts";
-await restoreNativeGlobals();
+import { DISCOVERY_SHAPES, VESSEL_ID } from "../src/config.ts";
+import { REGISTRATION_PAYLOAD } from "../src/discovery-registration.ts";
+import { impulsesRouter, resetWalSyncForTest } from "../src/routes/impulses.ts";
+import { proxyRouter } from "../src/routes/proxy.ts";
+import { resetViewsForTest } from "../src/ui-views.ts";
+import { resetStoreForTest } from "../src/store.ts";
+import { resetPersonSessions } from "../src/person-session.ts";
+import { __resetCredentialCacheForTests } from "../src/caller-credential.ts";
 
-// Stand up a local discovery+records WAL stub BEFORE importing src/config.ts
+const ORIGIN = "http://127.0.0.1:8310";
 const walRows: Array<Record<string, unknown>> = [];
 let seq = 0;
-const stub = Bun.serve({
-  port: 0,
-  async fetch(req) {
-    const url = new URL(req.url);
-    if (url.pathname === "/v1/auth/resolve") {
-      const body = (await req.json()) as { impulse?: { pointer?: { apiKey?: string } } };
-      const k = body?.impulse?.pointer?.apiKey;
-      if (k === "person-key-good" || k === "person-key-noisy") {
-        const uid = k === "person-key-good" ? "users:u_good" : "users:u_noisy";
-        return Response.json({ success: true, data: { authenticated: true, scopes: ["read", "write"], keyId: uid, userId: uid } });
-      }
-      return Response.json({ success: true, data: { authenticated: false } });
-    }
-    if (url.pathname === "/resolve") {
-      const body = (await req.json()) as { pointer?: Record<string, unknown> };
-      const p = body?.pointer ?? {};
-      if (p["type"] === "record_write") {
-        const row = (p["row"] ?? {}) as Record<string, unknown>;
-        seq += 1;
-        const stored = { ...row, seq, id: `row-${seq}`, t: new Date().toISOString(), writer: String(p["writer"] ?? "person"), role: String(p["role"] ?? "person") };
-        walRows.push(stored);
-        return Response.json(stored);
-      }
-      if (p["type"] === "record_read") {
-        let out = [...walRows];
-        if (typeof p["shape"] === "string") out = out.filter((r) => r["shape"] === p["shape"]);
-        if (Array.isArray(p["ids"])) {
-          const set = new Set(p["ids"].map(String));
-          out = out.filter((r) => set.has(String(r["id"])));
-        }
-        if (typeof p["refs_to"] === "string") {
-          const ref = p["refs_to"];
-          out = out.filter((r) => Array.isArray(r["input_refs"]) && (r["input_refs"] as unknown[]).map(String).includes(ref));
-        }
-        if (p["where"] && typeof p["where"] === "object") {
-          for (const [k, v] of Object.entries(p["where"] as Record<string, unknown>)) {
-            out = out.filter((r) => String(r[k]) === String(v));
-          }
-        }
-        if (typeof p["after_seq"] === "number") out = out.filter((r) => Number(r["seq"]) > (p["after_seq"] as number));
-        return Response.json(out);
-      }
-      return Response.json({ ok: true });
-    }
-    if (url.pathname === "/registry/shapes") return Response.json({ shapes: ["record_read", "record_write", "uiQuestion"] });
-    return new Response("not found", { status: 404 });
-  },
-});
 
-const ORIGIN = `http://127.0.0.1:${stub.port}`;
-const origDisc = process.env.DISCOVERY_ENDPOINT;
 const origId = process.env.IDENTITY_VESSEL_URL;
-process.env.DISCOVERY_ENDPOINT = ORIGIN;
-process.env.IDENTITY_VESSEL_URL = ORIGIN;
+const origPub = process.env.HUMAN_SURFACE_PUBLIC_URL;
 
-// Dynamic import with query cache-bust so config.ts binds our stub DISCOVERY_ENDPOINT
-const { DISCOVERY_SHAPES, VESSEL_ID } = await import("../src/config.ts?stage2");
-const { REGISTRATION_PAYLOAD } = await import("../src/discovery-registration.ts?stage2");
-const { impulsesRouter, resetWalSyncForTest } = await import("../src/routes/impulses.ts?stage2");
-const { proxyRouter } = await import("../src/routes/proxy.ts?stage2");
-const { resetViewsForTest } = await import("../src/ui-views.ts?stage2");
-const { resetStoreForTest } = await import("../src/store.ts?stage2");
-const { resetPersonSessions } = await import("../src/person-session.ts?stage2");
+const stubFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.pathname === "/v1/auth/resolve") {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { impulse?: { pointer?: { apiKey?: string } } };
+    const k = body?.impulse?.pointer?.apiKey;
+    if (k === "person-key-good" || k === "person-key-noisy") {
+      const uid = k === "person-key-good" ? "users:u_good" : "users:u_noisy";
+      return Response.json({ success: true, data: { authenticated: true, scopes: ["read", "write"], keyId: uid, userId: uid } });
+    }
+    return Response.json({ success: true, data: { authenticated: false } });
+  }
+  if (url.pathname === "/resolve") {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { pointer?: Record<string, unknown>; impulse?: { pointer?: Record<string, unknown> } };
+    const p = body?.impulse?.pointer ?? body?.pointer ?? {};
+    if (p["type"] === "record_write") {
+      const row = (p["row"] ?? {}) as Record<string, unknown>;
+      seq += 1;
+      const stored = { ...row, seq, id: `row-${seq}`, t: new Date().toISOString(), writer: String(p["writer"] ?? "person"), role: String(p["role"] ?? "person") };
+      walRows.push(stored);
+      return Response.json(stored);
+    }
+    if (p["type"] === "record_read") {
+      let out = [...walRows];
+      if (typeof p["shape"] === "string") out = out.filter((r) => r["shape"] === p["shape"]);
+      if (Array.isArray(p["ids"])) {
+        const set = new Set(p["ids"].map(String));
+        out = out.filter((r) => set.has(String(r["id"])));
+      }
+      if (typeof p["refs_to"] === "string") {
+        const ref = p["refs_to"];
+        out = out.filter((r) => Array.isArray(r["input_refs"]) && (r["input_refs"] as unknown[]).map(String).includes(ref));
+      }
+      if (p["where"] && typeof p["where"] === "object") {
+        for (const [k, v] of Object.entries(p["where"] as Record<string, unknown>)) {
+          out = out.filter((r) => String(r[k]) === String(v));
+        }
+      }
+      if (typeof p["after_seq"] === "number") out = out.filter((r) => Number(r["seq"]) > (p["after_seq"] as number));
+      return Response.json(out);
+    }
+    return Response.json({ ok: true });
+  }
+  if (url.pathname === "/registry/shapes") return Response.json({ shapes: ["record_read", "record_write", "uiQuestion"] });
+  return new Response("not found", { status: 404 });
+}) as typeof fetch;
 
-afterAll(() => {
-  stub.stop(true);
-  if (origDisc === undefined) delete process.env.DISCOVERY_ENDPOINT; else process.env.DISCOVERY_ENDPOINT = origDisc;
-  if (origId === undefined) delete process.env.IDENTITY_VESSEL_URL; else process.env.IDENTITY_VESSEL_URL = origId;
-});
-
-beforeEach(() => {
+beforeEach(async () => {
+  await restoreNativeGlobals();
   walRows.length = 0;
   seq = 0;
   resetViewsForTest();
   resetStoreForTest();
   resetWalSyncForTest();
   resetPersonSessions();
+  __resetCredentialCacheForTests();
+  process.env.IDENTITY_VESSEL_URL = "http://127.0.0.1:9";
+  delete process.env.HUMAN_SURFACE_PUBLIC_URL;
+  globalThis.fetch = stubFetch;
+});
+
+afterAll(async () => {
+  await restoreNativeGlobals();
+  resetViewsForTest();
+  resetStoreForTest();
+  resetWalSyncForTest();
+  resetPersonSessions();
+  __resetCredentialCacheForTests();
+  if (origId === undefined) delete process.env.IDENTITY_VESSEL_URL; else process.env.IDENTITY_VESSEL_URL = origId;
+  if (origPub === undefined) delete process.env.HUMAN_SURFACE_PUBLIC_URL; else process.env.HUMAN_SURFACE_PUBLIC_URL = origPub;
 });
 
 const resolve = (pointer: Record<string, unknown>) =>
@@ -111,12 +114,10 @@ describe("Stage 2A WAL-native human-surface-vessel invariants", () => {
     const vRes = await resolve({ type: "uiView_write", region: "landing", entries: [entry] });
     expect(vRes.status).toBe(200);
 
-    // Repeat identical uiView_write is refused HTTP 422 unchanged
     const dupRes = await resolve({ type: "uiView_write", region: "landing", entries: [entry] });
     expect(dupRes.status).toBe(422);
     expect(await dupRes.json()).toMatchObject({ resolved: false, refusal: "unchanged" });
 
-    // Simulate a fresh second replica (wipe local memory + WAL watermarks) and read back from WAL
     resetViewsForTest();
     resetStoreForTest();
     resetWalSyncForTest();
@@ -144,10 +145,8 @@ describe("Stage 2A WAL-native human-surface-vessel invariants", () => {
     expect(signIn.status).toBe(200);
     const cookie = (signIn.headers.get("Set-Cookie") ?? "").split(";")[0]!;
 
-    // Seed a failed detector check in WAL
     walRows.push({ shape: "gapObservation", id: "det-fail-1", seq: ++seq, role: "detector", writer: "world-horizon", r: 0, after: "failed", input_refs: ["target-1"] });
 
-    // Attempt r=1 override citing the failed detector row -> HTTP 422 + interventionRefused WAL row (no r field!)
     const bad = await proxyRouter.request(`${ORIGIN}/api/discovery/resolve`, {
       method: "POST",
       headers: { "content-type": "application/json", Origin: ORIGIN, Cookie: cookie },
@@ -162,7 +161,6 @@ describe("Stage 2A WAL-native human-surface-vessel invariants", () => {
     expect(refusedRows[0]!["r"]).toBeUndefined();
     expect(walRows.some((r) => r["shape"] === "outcome" && r["r"] === 1)).toBe(false);
 
-    // Non-contradicting write succeeds and carries vessel_id stamp
     const ok = await proxyRouter.request(`${ORIGIN}/api/discovery/resolve`, {
       method: "POST",
       headers: { "content-type": "application/json", Origin: ORIGIN, Cookie: cookie },
