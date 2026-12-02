@@ -557,138 +557,6 @@ body {
   font-size: var(--sf-text-xs);
 }
 
-/* ─────────────────────────────── runs ───────────────────────────────────── */
-
-.sf-runs-scroll {
-  /* Height from the token, which is now viewport-proportional and still
-     CONTENT-independent: the region does not grow when a run arrives, which
-     is what P3 and P5 rest on, but a taller window is no longer worth
-     nothing. At 290px this showed 4.5 of 50 rows on every screen size. */
-  height: var(--sf-live-region-height);
-  overflow-y: auto;
-  overflow-x: hidden;
-  position: relative;
-  /* A clipped region cut its top and bottom rows through their baselines with
-     a hard edge, which reads as damage. The fade says "continues".
-     A mask reads only the ALPHA channel, so the opaque stop can be any fully
-     opaque value — it is `var(--sf-ink)` rather than a literal because P11
-     admits no exception for a colour that is never seen as a colour. */
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    var(--sf-ink) var(--sf-edge-fade),
-    var(--sf-ink) calc(100% - var(--sf-edge-fade)),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    var(--sf-ink) var(--sf-edge-fade),
-    var(--sf-ink) calc(100% - var(--sf-edge-fade)),
-    transparent 100%
-  );
-}
-
-.sf-run-row {
-  display: grid;
-  grid-template-columns: 8.5rem minmax(0, 1fr) 4.5rem auto;
-  align-items: baseline;
-  gap: var(--sf-space-3);
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--sf-rule);
-  padding: var(--sf-space-3) var(--sf-space-4);
-  cursor: pointer;
-  color: var(--sf-ink);
-}
-
-.sf-run-row:hover {
-  background: var(--sf-panel-alt);
-}
-
-/*
- * An in-flight rail. `inset` box-shadow rather than `border-left` on purpose:
- * a border would shift the row's content 2px the moment a run started
- * emitting, and a row that moves when its state changes is the exact failure
- * this region was rebuilt to remove.
- */
-.sf-run-row[data-state="accepted"],
-.sf-run-row[data-state="running"] {
-  box-shadow: inset 2px 0 0 var(--sf-running);
-}
-
-.sf-run-row[data-state="stalled"] {
-  box-shadow: inset 2px 0 0 var(--sf-stalled);
-}
-
-.sf-run-row[data-state="waiting"] {
-  box-shadow: inset 2px 0 0 var(--sf-waiting);
-}
-
-.sf-run-row[data-selected="true"] {
-  background: var(--sf-accent-soft);
-}
-
-.sf-run-meta,
-.sf-run-elapsed {
-  font-variant-numeric: tabular-nums;
-}
-
-.sf-run-elapsed {
-  font-family: var(--sf-font-mono);
-  font-size: var(--sf-text-sm);
-  color: var(--sf-ink-3);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.sf-run-meta {
-  font-size: var(--sf-text-xs);
-  color: var(--sf-ink-3);
-  white-space: nowrap;
-}
-
-/*
- * Clamped to one line. Uncapped, a not-reached row took roughly twice the
- * height of a reached one, and three consecutive failures repeated the same
- * byte-identical sentence down half the visible board — at a squint that
- * repetition, not the verdicts, was the most prominent thing in the region.
- *
- * P8 is why it is CLAMPED rather than removed: the reason still rides
- * alongside its row, and the whole sentence is in DETAIL, which already
- * renders it. The `title` carries it for a pointer as well.
- */
-.sf-run-reason {
-  grid-column: 2 / -1;
-  font-size: var(--sf-text-sm);
-  color: var(--sf-ink-2);
-  white-space: normal;
-  max-width: var(--sf-measure-ui);
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-/* Deliberately NO "expand the selected row" exception. Selecting a row would
-   then change its height and push every row beneath it — a moving board is
-   the failure, and DETAIL already carries the sentence in full. */
-
-/* The viewport wrapper exists solely to give the pill something to overlay. */
-.sf-runs-viewport {
-  position: relative;
-}
-
-/*
- * An empty state is not an apology, it is the region's affordance with
- * nothing in it yet. Left-aligned on the same measure as everything else,
- * because a centred grey sentence floating in a bordered box is the shape a
- * reader learns to skip.
- */
 .sf-empty {
   padding: var(--sf-space-5) 0;
   color: var(--sf-ink-2);
@@ -702,102 +570,7 @@ body {
   margin-bottom: var(--sf-space-1);
 }
 
-/* Inside the fixed-height scroll region the empty state gets the padding the
-   rows would have had, so the box does not read as broken. */
-.sf-runs-scroll .sf-empty {
-  padding: var(--sf-space-5) var(--sf-space-4);
-}
-
-.sf-live-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--sf-space-2);
-  font-size: var(--sf-text-xs);
-  color: var(--sf-ink-3);
-}
-
-/*
- * NOT a state token. This said "held — you are in this region" in
- * `--sf-waiting`, which is the colour a RUN wears when it is blocked on a
- * human answer — so a chrome message about the poll cadence was borrowing the
- * vocabulary of a verdict, and it was the only thing on the page wearing that
- * colour outside a badge. Chrome speaks in ink; verdicts keep the palette.
- */
-.sf-frozen-note {
-  color: var(--sf-ink);
-  font-weight: 600;
-}
-
-/* ─────────────────────────────── detail ─────────────────────────────────── */
-
-.sf-detail-part {
-  padding: var(--sf-space-6) 0;
-  border-top: 1px solid var(--sf-rule);
-}
-
-.sf-detail-part:first-of-type {
-  border-top: none;
-  padding-top: 0;
-}
-
-/* The two things a reader came here for — what was asked, and what happened —
-   are now the largest text on the page. They were 17px: two and a half pixels
-   larger than a form caption, for the answer. */
-.sf-detail-goal {
-  font-family: var(--sf-font-serif);
-  font-size: var(--sf-text-xl);
-  line-height: var(--sf-leading-prose);
-  margin: var(--sf-space-2) 0 0;
-  max-width: var(--sf-measure-prose);
-  text-wrap: pretty;
-}
-
-.sf-verdict-sentence {
-  font-family: var(--sf-font-serif);
-  font-size: var(--sf-text-xl);
-  line-height: var(--sf-leading-prose);
-  margin: var(--sf-space-3) 0 0;
-  max-width: var(--sf-measure-prose);
-  text-wrap: pretty;
-}
-
-.sf-machine-record {
-  margin-top: var(--sf-space-3);
-  font-family: var(--sf-font-mono);
-  font-size: var(--sf-text-xs);
-  color: var(--sf-ink-3);
-  max-width: var(--sf-measure-ui);
-  font-variant-numeric: tabular-nums;
-}
-
 /* ─────────────────────────────── ledger ─────────────────────────────────── */
-
-.sf-ledger-entry {
-  border: 1px solid var(--sf-rule);
-  border-radius: var(--sf-radius-sm);
-  margin-bottom: var(--sf-space-4);
-  background: var(--sf-panel);
-}
-
-/*
- * The answer and a UUID had the same border, background and padding, so the
- * card a reader came for was indistinguishable from the one they will never
- * read. The rail marks WHICH IMPULSE IS THE ANSWER; it does not hide the
- * others, and every impulse is still mirrored regardless of outcome.
- */
-.sf-ledger-entry--answer {
-  border-left: 3px solid var(--sf-accent);
-}
-
-.sf-ledger-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--sf-space-2) var(--sf-space-3);
-  padding: var(--sf-space-2) var(--sf-space-3);
-  background: var(--sf-panel-alt);
-  border-bottom: 1px solid var(--sf-rule);
-}
 
 .sf-shape-badge {
   font-family: var(--sf-font-mono);
@@ -808,22 +581,6 @@ body {
   border-radius: var(--sf-radius-sm);
   padding: 0 var(--sf-space-2);
   font-weight: 600;
-}
-
-.sf-ledger-body {
-  padding: var(--sf-space-3);
-}
-
-/* Truncation and length ride ALONGSIDE the content, never instead of it. This
-   sits BELOW the content in source order for exactly that reason. */
-/* Solid: it was the only dashed rule on a page of 1px solid ones, and next to
-   them it read as a rendering fault rather than as a distinction. */
-.sf-ledger-foot {
-  padding: var(--sf-space-2) var(--sf-space-3);
-  border-top: 1px solid var(--sf-rule);
-  font-size: var(--sf-text-xs);
-  color: var(--sf-ink-3);
-  font-variant-numeric: tabular-nums;
 }
 
 .sf-ledger-empty {
@@ -1078,33 +835,6 @@ body {
   font-size: var(--sf-text-sm);
 }
 
-/* ─────────────────────────────── grading ───────────────────────────────── */
-
-.sf-grade {
-  margin-top: var(--sf-space-3);
-  padding: var(--sf-space-3);
-  border: 1px solid var(--sf-rule);
-  border-radius: var(--sf-radius-sm);
-  background: var(--sf-panel-alt);
-}
-
-.sf-grade-options {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sf-space-2);
-  margin: var(--sf-space-2) 0 var(--sf-space-3);
-  border: none;
-  padding: 0;
-}
-
-.sf-grade-option {
-  display: flex;
-  align-items: baseline;
-  gap: var(--sf-space-2);
-  font-size: var(--sf-text-sm);
-  cursor: pointer;
-}
-
 .sf-error {
   color: var(--sf-not-reached);
   background: var(--sf-not-reached-bg);
@@ -1135,50 +865,10 @@ body {
   margin-top: var(--sf-space-2);
 }
 
-.sf-waiting-panel {
-  color: var(--sf-waiting);
-  background: var(--sf-waiting-bg);
-  border: 1px solid var(--sf-waiting);
-  border-radius: var(--sf-radius-sm);
-  padding: var(--sf-space-3);
-  margin-top: var(--sf-space-2);
-}
-
-.sf-walklog {
-  margin-top: var(--sf-space-2);
-  background: var(--sf-panel-alt);
-  border: 1px solid var(--sf-rule);
-  border-radius: var(--sf-radius-sm);
-  padding: var(--sf-space-2);
-}
-
-.sf-walklog li {
-  font-family: var(--sf-font-mono);
-  font-size: var(--sf-text-xs);
-  color: var(--sf-ink-2);
-  list-style: none;
-  padding: 1px 0;
-  word-break: break-word;
-}
-
-.sf-walklog ol {
-  margin: 0;
-  padding: 0;
-}
-
 summary {
   cursor: pointer;
   color: var(--sf-ink-2);
   font-size: var(--sf-text-sm);
-}
-
-.sf-shape-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sf-space-1);
-  margin-top: var(--sf-space-2);
-  padding: 0;
-  list-style: none;
 }
 
 .sf-visually-hidden {
@@ -1193,191 +883,7 @@ summary {
   border: 0;
 }
 
-/* ── interface gaps ───────────────────────────────────────────────────────── */
-.sf-gaps { margin-top: var(--sf-space-4); }
-
-.sf-gap-count {
-  font-family: var(--sf-font-mono);
-  font-size: var(--sf-text-xs);
-  color: var(--sf-ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.sf-gap-empty {
-  padding: var(--sf-space-5) var(--sf-space-6);
-  color: var(--sf-ink-2);
-  font-size: var(--sf-text-base);
-  max-width: var(--sf-measure-ui);
-}
-
-.sf-gap-list { list-style: none; margin: 0; padding: 0; }
-
-/* The collapse control, and the padding the region body needs OUTSIDE the
-   one-page media query.
-   The one-page block sets `.sf-gaps .sf-region-body` padding and its 8.5rem
-   cap; on a narrow viewport that block does not apply, so the body would have
-   rendered flush against the region edge. Stated here rather than left to the
-   wider layout, because "it looks right on my screen" is how the cap that
-   named a non-existent element survived in the first place. */
-.sf-gaps .sf-region-body { padding: var(--sf-space-4) var(--sf-space-6) var(--sf-space-5); }
-.sf-gap-collapse { white-space: nowrap; }
-
-.sf-gap-row {
-  display: grid;
-  grid-template-columns: 7.5rem minmax(0, 1fr);
-  gap: var(--sf-space-4);
-  align-items: baseline;
-  padding: var(--sf-space-4) var(--sf-space-6);
-  border-bottom: 1px solid var(--sf-rule);
-}
-
-.sf-gap-row:last-child { border-bottom: 0; }
-
-/*
- * `open`/`closed` inherit the verdict badge wholesale rather than running a
- * second, incompatible system: uppercase mono bold beside lowercase sans with
- * a dot, for the same good/bad semantic, taught a reader two vocabularies for
- * one distinction. Same shape, same case, same mark, same size.
- */
-.sf-gap-state {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--sf-space-2);
-  font-size: var(--sf-text-sm);
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  padding: 2px var(--sf-space-2);
-  border-radius: var(--sf-radius-sm);
-  white-space: nowrap;
-}
-
-/* Empty alternative text, so the mark is decorative to a screen reader — the
-   same treatment `StateBadge` gives its mark with `aria-hidden`. The two
-   badge systems have to match in announcement as well as in paint. */
-.sf-gap-state::before {
-  content: "●" / "";
-  font-size: var(--sf-text-xs);
-}
-
-.sf-gap-state[data-status="open"]   { background: var(--sf-not-reached-bg); color: var(--sf-not-reached); }
-.sf-gap-state[data-status="closed"] { background: var(--sf-reached-bg);     color: var(--sf-reached); }
-
-.sf-gap-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sf-space-1); }
-
-.sf-gap-summary {
-  font-size: var(--sf-text-base);
-  color: var(--sf-ink);
-  line-height: var(--sf-leading-normal);
-  max-width: var(--sf-measure-prose);
-  text-wrap: pretty;
-}
-
-.sf-gap-meta {
-  font-family: var(--sf-font-mono);
-  font-size: var(--sf-text-xs);
-  color: var(--sf-ink-3);
-  max-width: var(--sf-measure-ui);
-}
-
-/*
- * A gap that has been closed and reopened four times was announcing that in
- * the quietest ink on the panel, at the tail of a metadata line, while the
- * word CLOSED got a badge. A repeat reopening is the panel's most alarming
- * datum: it says the fix did not hold. It gets the badge.
- */
-.sf-gap-reopened {
-  align-self: flex-start;
-  font-size: var(--sf-text-sm);
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  padding: 2px var(--sf-space-2);
-  border-radius: var(--sf-radius-sm);
-  background: var(--sf-stalled-bg);
-  color: var(--sf-stalled);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* ── an instruction that reshaped the surface ─────────────────────────────────
-   `.sf-outcome` was referenced by the component and never defined, so a reshaped
-   outcome — the one message that confirms a typed instruction landed — was the
-   only outcome kind rendering as bare body text while accepted/refused/draining
-   all got a card. The confirmation of the feedback mechanism was the least
-   legible thing on the page.
-
-   It takes `--sf-accepted` rather than `--sf-reached`: nothing was dispatched and
-   nothing reached, and borrowing the reach colour here would be the same lie as
-   reporting a status where a verdict belongs. */
-.sf-outcome {
-  color: var(--sf-accepted);
-  background: var(--sf-accepted-bg);
-  border: 1px solid var(--sf-accepted);
-  border-radius: var(--sf-radius-sm);
-  padding: var(--sf-space-2) var(--sf-space-3);
-  font-size: var(--sf-text-sm);
-  margin-top: var(--sf-space-3);
-}
-
-.sf-outcome-changes { margin: var(--sf-space-2) 0 0; padding-left: var(--sf-space-5); }
-.sf-outcome-changes li { font-size: var(--sf-text-sm); color: var(--sf-ink-2); line-height: var(--sf-leading-normal); }
-.sf-outcome-because { color: var(--sf-ink-3); font-style: italic; }
-.sf-outcome-unparsed { display: block; margin-top: var(--sf-space-2);
-  font-size: var(--sf-text-sm); color: var(--sf-stalled); }
-.sf-outcome-unparsed-list { margin: var(--sf-space-1) 0 0; padding-left: var(--sf-space-5); }
-.sf-outcome-unparsed-list li { line-height: var(--sf-leading-normal); margin-top: var(--sf-space-1); }
-/* The suggestion sits on its own line so it reads as an offer rather than as
-   part of the sentence that refused the clause. It inserts; it never sends. */
-.sf-outcome-suggest { display: block; margin-top: var(--sf-space-1);
-  font-size: var(--sf-text-xs); text-align: left; }
-
-/* ── the live-region note reserves its own width ──────────────────────────────
-   Both children occupy one grid cell; the hidden sizer carries the longest
-   string, so the box never resizes when the message changes and no sibling
-   control can be displaced by it. */
-.sf-live-note { display: inline-grid; justify-items: end; }
-.sf-live-note > * { grid-area: 1 / 1; }
-.sf-live-note-sizer { visibility: hidden; pointer-events: none; user-select: none; }
-
-/* ── the human half of the funnel ─────────────────────────────────────────── */
-.sf-gap-head-right { display: inline-flex; align-items: center; gap: var(--sf-space-4); }
 .sf-complaint-chips { display: flex; gap: var(--sf-space-2); flex-wrap: wrap; }
-
-/* Human participation: invitations stay visible while the current exchange holds still. */
-.sf-participation-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sf-space-3); }
-.sf-participation-count { color: var(--sf-ink-2); font-size: var(--sf-text-sm); }
-.sf-participation-updates { font-size: var(--sf-text-sm); }
-.sf-participation-updates .sf-live-controls { margin-top: var(--sf-space-3); }
-.sf-participation-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--sf-space-4); padding: var(--sf-space-4) var(--sf-space-6); border-bottom: 1px solid var(--sf-rule); }
-.sf-participation-toolbar p { margin: 0; }
-.sf-participation-empty { padding: var(--sf-space-6); }
-.sf-participation-workspace { display: grid; grid-template-columns: minmax(190px, 25%) minmax(0, 1fr); }
-.sf-question-list { padding: var(--sf-space-3); background: var(--sf-panel-alt); border-right: 1px solid var(--sf-rule); }
-.sf-question-link { display: block; width: 100%; padding: var(--sf-space-4); border: 1px solid transparent; border-radius: var(--sf-radius-md); text-align: left; color: var(--sf-ink-2); background: transparent; cursor: pointer; overflow-wrap: anywhere; }
-.sf-question-link + .sf-question-link { margin-top: var(--sf-space-2); }
-.sf-question-link[aria-current] { background: var(--sf-panel); border-color: var(--sf-rule-strong); color: var(--sf-ink); }
-.sf-question-link:hover { background: var(--sf-accent-soft); }
-.sf-question-link span { display: block; font-weight: 600; line-height: var(--sf-leading-normal); }
-.sf-question-link small { display: block; margin-top: var(--sf-space-2); color: var(--sf-ink-2); }
-.sf-participation-detail { min-width: 0; padding: var(--sf-space-6); }
-.sf-question-card { max-width: 76ch; margin-inline: auto; overflow-wrap: anywhere; }
-.sf-question-eyebrow { font-size: var(--sf-text-xs); color: var(--sf-ink-2); letter-spacing: var(--sf-tracking-label); text-transform: uppercase; margin: 0 0 var(--sf-space-2); }
-.sf-question-card h3 { font-size: var(--sf-text-xl); line-height: var(--sf-leading-tight); font-weight: 600; margin: 0 0 var(--sf-space-5); }
-.sf-question-content { padding-bottom: var(--sf-space-5); margin-bottom: var(--sf-space-5); border-bottom: 1px solid var(--sf-rule); }
-.sf-question-card .sf-label { display: block; margin: var(--sf-space-3) 0 var(--sf-space-2); }
-.sf-question-card .sf-textarea { min-height: 125px; font-size: var(--sf-text-base); line-height: var(--sf-leading-prose); }
-.sf-contribution-options { margin: var(--sf-space-3) 0; font-size: var(--sf-text-sm); }
-.sf-contribution-options summary, .sf-question-history summary { color: var(--sf-ink-2); cursor: pointer; }
-.sf-question-receipt { padding: var(--sf-space-4); margin: var(--sf-space-4) 0; background: var(--sf-panel-alt); border-left: 3px solid var(--sf-accent); font-size: var(--sf-text-sm); }
-.sf-question-receipt p { margin: var(--sf-space-2) 0; }
-.sf-question-history { margin-top: var(--sf-space-6); padding-top: var(--sf-space-4); border-top: 1px solid var(--sf-rule); font-size: var(--sf-text-sm); }
-.sf-question-card :focus-visible, .sf-question-link:focus-visible { outline: 2px solid var(--sf-accent); outline-offset: 3px; }
-@media (max-width: 700px) {
-  .sf-participation-workspace { grid-template-columns: minmax(0, 1fr); }
-  .sf-question-list { border-right: 0; border-bottom: 1px solid var(--sf-rule); }
-  .sf-participation-toolbar { align-items: flex-start; flex-direction: column; padding: var(--sf-space-4); }
-  .sf-participation-detail { padding: var(--sf-space-4); }
-  .sf-question-card .sf-select { max-width: 100%; }
-}
 
 /* ─────────────────────────────── workbench ───────────────────────────────────
    One screen, at every width. The page never scrolls: the main pane scrolls its
@@ -1492,36 +998,6 @@ body { overflow: hidden; }
   padding: 0 var(--sf-space-1);
 }
 .sf-icon-button:hover { color: var(--sf-ink); }
-.sf-tabs { display: flex; border-bottom: 1px solid var(--sf-rule); flex: 0 0 auto; }
-.sf-tab {
-  flex: 1 1 0;
-  font: inherit;
-  font-weight: 600;
-  font-size: var(--sf-text-sm);
-  color: var(--sf-ink-2);
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: var(--sf-space-3) var(--sf-space-2);
-  cursor: pointer;
-}
-.sf-tab[aria-selected="true"] { color: var(--sf-ink); border-bottom-color: var(--sf-accent); }
-.sf-segmented { display: flex; gap: var(--sf-space-1); padding: var(--sf-space-2) var(--sf-space-3); flex: 0 0 auto; }
-.sf-segmented button {
-  font: inherit;
-  font-size: var(--sf-text-xs);
-  color: var(--sf-ink-2);
-  background: transparent;
-  border: 1px solid var(--sf-rule);
-  border-radius: var(--sf-radius-md);
-  padding: var(--sf-space-1) var(--sf-space-3);
-  cursor: pointer;
-}
-.sf-segmented button[aria-pressed="true"] { background: var(--sf-accent-soft); color: var(--sf-ink); border-color: var(--sf-accent); }
-
-.sf-run-line { display: flex; align-items: center; gap: var(--sf-space-2); min-width: 0; width: 100%; }
-.sf-run-line .sf-verdict { font-size: var(--sf-text-xs); }
-.sf-run-line .sf-run-meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ── main pane: the one scroller for content ── */
 .sf-main {
@@ -1572,33 +1048,6 @@ body { overflow: hidden; }
 .sf-error-inline { color: var(--sf-not-reached); }
 .sf-ok-inline { color: var(--sf-reached); }
 
-/* trace */
-.sf-trace { list-style: none; margin: 0; padding: 0; }
-.sf-trace-item {
-  display: grid;
-  grid-template-columns: 3.5rem minmax(0, 1fr);
-  gap: var(--sf-space-3);
-  padding: var(--sf-space-3) 0;
-  border-top: 1px solid var(--sf-rule);
-}
-.sf-trace-item:first-child { border-top: none; }
-.sf-trace-time { font-family: var(--sf-font-mono); font-size: var(--sf-text-xs); color: var(--sf-ink-3); padding-top: 0.2em; font-variant-numeric: tabular-nums; }
-.sf-trace-main { min-width: 0; }
-.sf-trace-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sf-space-1) var(--sf-space-3); font-size: var(--sf-text-sm); }
-.sf-trace-kind { font-size: var(--sf-text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--sf-tracking-label); color: var(--sf-running); }
-.sf-trace-template { overflow-wrap: anywhere; }
-.sf-trace-select, .sf-trace-source, .sf-trace-status { color: var(--sf-ink-3); font-size: var(--sf-text-xs); }
-.sf-trace-produced { color: var(--sf-ink-2); font-size: var(--sf-text-xs); }
-.sf-trace-cut { font-size: var(--sf-text-xs); color: var(--sf-ink); background: var(--sf-waiting-bg); border-radius: var(--sf-radius-sm); padding: 0 var(--sf-space-2); }
-.sf-trace-step[data-status="failed"] .sf-trace-status { color: var(--sf-not-reached); }
-.sf-trace-content { margin-top: var(--sf-space-2); }
-.sf-trace-none { margin: 0; color: var(--sf-ink-3); font-size: var(--sf-text-sm); }
-.sf-trace-candidates { margin-top: var(--sf-space-1); font-size: var(--sf-text-xs); color: var(--sf-ink-2); }
-.sf-trace-candidates ul { margin: var(--sf-space-1) 0 0; padding-left: var(--sf-space-5); }
-.sf-walklog-details { margin-top: var(--sf-space-4); font-size: var(--sf-text-sm); }
-.sf-walklog-details summary, .sf-history summary, .sf-inject summary { cursor: pointer; color: var(--sf-ink-2); }
-.sf-walklog { font-family: var(--sf-font-mono); font-size: var(--sf-text-xs); padding-left: var(--sf-space-6); overflow-wrap: anywhere; }
-
 /* question */
 .sf-respond { display: flex; flex-direction: column; gap: var(--sf-space-2); max-width: var(--sf-measure-prose); }
 .sf-respond .sf-textarea { min-height: 5rem; }
@@ -1616,38 +1065,6 @@ body { overflow: hidden; }
   .sf-landing-block { padding: var(--sf-space-4) var(--sf-space-4) 0; }
 }
 .sf-question-subject { font-size: var(--sf-text-lg); max-width: var(--sf-measure-prose); }
-.sf-answer-basis { margin-top: var(--sf-space-4); font-size: var(--sf-text-sm); }
-/* The run as a chain: each output with what it consumed, then what went unused. */
-.sf-chain-output { margin: 0 0 var(--sf-space-5); }
-.sf-chain-inputs { margin: var(--sf-space-2) 0 0 var(--sf-space-4); padding-left: var(--sf-space-3); border-left: 2px solid var(--sf-rule); }
-.sf-chain-inputs ul, .sf-chain-unused ul { list-style: none; margin: 0; padding: 0; }
-.sf-chain-label { margin: 0 0 var(--sf-space-1); font-size: var(--sf-text-xs); color: var(--sf-ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
-.sf-chain-input > details > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sf-space-2); cursor: pointer; padding: var(--sf-space-1) 0; font-size: var(--sf-text-sm); }
-.sf-chain-input > details > summary .sf-rendered-row { color: var(--sf-ink-2); max-width: 60ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sf-chain-input-body { margin: var(--sf-space-2) 0 var(--sf-space-3) var(--sf-space-4); }
-.sf-chain-unused, .sf-chain-routes { margin-top: var(--sf-space-4); font-size: var(--sf-text-sm); }
-.sf-chain-unused > summary, .sf-chain-routes > summary { cursor: pointer; color: var(--sf-ink-2); }
-.sf-chain-routes ol { margin: var(--sf-space-2) 0 0; padding-left: var(--sf-space-6); }
-.sf-provenance > summary { cursor: pointer; }
-.sf-run-question { border-left: 3px solid var(--sf-accent, var(--sf-rule-strong)); padding-left: var(--sf-space-4); }
-.sf-run-question-input { width: 100%; box-sizing: border-box; font: inherit; padding: var(--sf-space-2); border: 1px solid var(--sf-rule-strong); border-radius: var(--sf-radius-sm); background: var(--sf-panel); color: var(--sf-ink); }
-.sf-run-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sf-space-2); margin-top: var(--sf-space-2); }
-.sf-run-question-deadline { margin-left: auto; font-variant-numeric: tabular-nums; }
-.sf-run-question-answer { margin: var(--sf-space-3) 0 0; max-width: var(--sf-measure-prose); color: var(--sf-ink-2); }
-.sf-credit-badge { font-size: var(--sf-text-xs); padding: 0 var(--sf-space-1); border-radius: var(--sf-radius-sm); border: 1px solid var(--sf-rule); color: var(--sf-ink-2); white-space: nowrap; }
-.sf-credit-badge[data-credit="credited"] { border-color: var(--sf-ok, var(--sf-rule-strong)); color: var(--sf-ok, var(--sf-ink)); }
-.sf-chain-credit { margin-top: var(--sf-space-4); font-size: var(--sf-text-sm); }
-.sf-chain-credit > summary { cursor: pointer; color: var(--sf-ink-2); }
-.sf-chain-credit ul { margin: var(--sf-space-2) 0 0; padding-left: var(--sf-space-6); }
-.sf-answer-basis > summary { cursor: pointer; color: var(--sf-ink-2); }
-.sf-attempt-nav { display: flex; gap: var(--sf-space-1); margin-bottom: var(--sf-space-3); font-size: var(--sf-text-xs); }
-.sf-attempt-nav a { padding: var(--sf-space-1) var(--sf-space-2); border: 1px solid var(--sf-rule); border-radius: var(--sf-radius-sm); color: var(--sf-ink-2); text-decoration: none; font-variant-numeric: tabular-nums; }
-.sf-attempt-nav a:hover { border-color: var(--sf-accent); color: var(--sf-ink); }
-.sf-attempt { padding-top: var(--sf-space-3); scroll-margin-top: var(--sf-space-3); }
-.sf-attempt + .sf-attempt { margin-top: var(--sf-space-4); border-top: 2px solid var(--sf-rule-strong); }
-.sf-attempt-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sf-space-3); margin: 0 0 var(--sf-space-2); font-size: var(--sf-text-sm); font-weight: 600; }
-.sf-attempt-meta { font-weight: 400; color: var(--sf-ink-3); font-size: var(--sf-text-xs); }
-.sf-attempt[data-current="true"] .sf-attempt-head span:first-child { color: var(--sf-running); }
 
 /* ── render baseline: failure/note chips, cut marker, collections, values ── */
 .sf-failure-chip { font-size: var(--sf-text-sm); font-weight: 600; color: var(--sf-not-reached); }
@@ -1696,21 +1113,6 @@ body { overflow: hidden; }
 .sf-ix-receipt { color: var(--sf-ink-3); }
 .sf-ask-part + .sf-ask-part { margin-top: var(--sf-space-3); }
 
-/* ── participation loop: what became of an answer ── */
-.sf-outcome-strip {
-  margin: var(--sf-space-2) 0 0;
-  padding: var(--sf-space-2) var(--sf-space-3);
-  border-radius: var(--sf-radius-sm);
-  font-size: var(--sf-text-sm);
-  background: var(--sf-panel-alt);
-  color: var(--sf-ink-2);
-  max-width: var(--sf-measure-prose);
-}
-.sf-outcome-strip[data-outcome="applied"] { background: var(--sf-reached-bg); color: var(--sf-ink); }
-.sf-outcome-strip[data-outcome="waiting"] { background: var(--sf-running-bg); color: var(--sf-ink); }
-.sf-outcome-strip[data-outcome="superseded"] { background: var(--sf-waiting-bg); color: var(--sf-ink); }
-.sf-outcome-strip[data-outcome="not_understood"],
-.sf-outcome-strip[data-outcome="error"] { background: var(--sf-not-reached-bg); color: var(--sf-ink); }
 .sf-respond-more { font-size: var(--sf-text-sm); }
 .sf-respond-more > summary { cursor: pointer; color: var(--sf-ink-2); }
 .sf-respond-fields { display: grid; gap: var(--sf-space-2); margin-top: var(--sf-space-2); }
@@ -1725,109 +1127,23 @@ body { overflow: hidden; }
   cursor: pointer;
 }
 
-/* ── what the walk is missing ── */
-.sf-walk-needs { border-left: 3px solid var(--sf-running); padding-left: var(--sf-space-4); margin-top: var(--sf-space-4); }
-.sf-needs-list { list-style: none; margin: 0 0 var(--sf-space-3); padding: 0; display: flex; flex-wrap: wrap; gap: var(--sf-space-2) var(--sf-space-4); }
-.sf-needs-list li { display: flex; align-items: center; gap: var(--sf-space-2); }
-.sf-needs-list button[aria-pressed="true"] { color: var(--sf-ink); border-color: var(--sf-accent); }
-.sf-attempt-reported { font-size: var(--sf-text-xs); font-weight: 600; color: var(--sf-ink); background: var(--sf-accent-soft); border-radius: var(--sf-radius-sm); padding: 0 var(--sf-space-2); }
-.sf-attempt-verdict { margin: 0 0 var(--sf-space-2); font-size: var(--sf-text-sm); max-width: var(--sf-measure-prose); }
-.sf-attempt-verdict[data-verdict="rejected"] { color: var(--sf-not-reached); }
-.sf-attempt-verdict[data-verdict="reached"] { color: var(--sf-reached); }
-.sf-attempt[data-reported="true"] { box-shadow: inset 3px 0 0 var(--sf-accent); padding-left: var(--sf-space-3); }
-.sf-grade-applies { margin: 0; }
-
-/* ── calibration (blind grading) ───────────────────────────────────────────── */
-.sf-calibration { display: flex; flex-direction: column; min-height: 100dvh; background: var(--sf-paper); }
-.sf-calibration-head { position: sticky; top: 0; z-index: 2; background: var(--sf-paper); display: flex; flex-wrap: wrap; align-items: center; gap: var(--sf-space-2) var(--sf-space-3); padding: var(--sf-space-3) var(--sf-space-4); border-bottom: 1px solid var(--sf-rule); }
-.sf-calibration-head .sf-view-label { margin: 0; }
-.sf-calibration-actions { display: flex; gap: var(--sf-space-2); margin-left: auto; }
-.sf-calibration-list { display: flex; flex-wrap: wrap; gap: var(--sf-space-2); list-style: none; margin: 0; padding: var(--sf-space-3) var(--sf-space-4); border-bottom: 1px solid var(--sf-rule); }
-.sf-calibration-list button { min-width: 2.5rem; padding: var(--sf-space-1) var(--sf-space-2); border: 1px solid var(--sf-rule); border-radius: 2px; background: var(--sf-panel); color: var(--sf-ink-2); font-variant-numeric: tabular-nums; cursor: pointer; }
-.sf-calibration-list button[aria-pressed="true"] { border-color: var(--sf-rule-strong); color: var(--sf-ink); }
-.sf-calibration-body { flex: 1; min-width: 0; padding: var(--sf-space-4); }
-.sf-calibration-run { max-width: 72rem; margin: 0 auto; min-width: 0; overflow-wrap: anywhere; }
-.sf-calibration-grade { display: grid; gap: var(--sf-space-2); }
-
 /* A gap question's own summary, folded under the response; a long subject clamps (full text on hover and in the gap). */
 .sf-question-gap > summary { cursor: pointer; color: var(--sf-ink-3); }
 .sf-question-subject { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-
-/* A run's attempts, one line each, under its title. */
-.sf-attempts { list-style: none; margin: var(--sf-space-3) 0 0; padding: 0; display: grid; gap: var(--sf-space-1); }
-.sf-attempt-line { display: grid; grid-template-columns: 1ch 1.5ch 1fr; align-items: baseline; gap: var(--sf-space-2); font-size: var(--sf-text-sm); }
-.sf-attempt-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sf-space-2); min-width: 0; }
-.sf-attempt-mark { width: 1ch; text-align: center; }
-.sf-attempt-line[data-outcome="rejected"] .sf-attempt-mark { color: var(--sf-not-reached); }
-.sf-attempt-line[data-outcome="reached"] .sf-attempt-mark,
-.sf-attempt-line[data-outcome="reached"] .sf-attempt-outcome { color: var(--sf-reached); }
-.sf-attempt-n { font-weight: 600; }
-.sf-attempt-outcome { flex: 1 1 20rem; min-width: 0; }
 
 /* Nested bullets: depth from the item's indent (Prose.tsx). */
 .sf-prose li[data-depth="1"] { margin-left: 1.25rem; }
 .sf-prose li[data-depth="2"] { margin-left: 2.5rem; }
 .sf-prose li[data-depth="3"] { margin-left: 3.75rem; }
 
-/* The verdict under a promoted answer: one quiet line, its basis folded. */
-.sf-verdict-compact { font-size: var(--sf-text-sm); color: var(--sf-ink-3); }
-.sf-verdict-compact .sf-view-label { display: inline; margin-right: var(--sf-space-2); }
-
-/* A verdict's system code: a quiet tag, not the opening words of a sentence. */
-.sf-verdict-code { font-size: var(--sf-text-xs); color: var(--sf-ink-3); border: 1px solid var(--sf-rule); border-radius: 3px; padding: 0 var(--sf-space-1); margin-right: var(--sf-space-2); }
-
 /* Which step produced an output: kept, but bookkeeping, not reading. */
 .sf-producer,
 .sf-rendered-source { font-size: var(--sf-text-xs); color: var(--sf-ink-3); opacity: 0.8; }
 
-/* The attempt whose verdict the header reports. */
-.sf-attempt-reported { font-size: var(--sf-text-xs); border: 1px solid var(--sf-rule-strong); border-radius: 3px; padding: 0 var(--sf-space-1); }
-.sf-walk-needs > summary { cursor: pointer; }
-
 /* Markup drawn as a page: an isolated frame, resizable by the reader. */
 .sf-page-cut { margin: var(--sf-space-1) 0 0; font-size: var(--sf-text-sm); color: var(--sf-ink-2); }
 .sf-page-frame { width: 100%; height: 28rem; border: 1px solid var(--sf-rule); border-radius: var(--sf-radius-sm); background: #fff; resize: vertical; overflow: auto; }
-
-/* What the run's own records say failed, leading the outputs of an unreached run. */
-.sf-chain-links { margin-bottom: var(--sf-space-3); }
-.sf-chain-links ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sf-space-2); }
-.sf-chain-links li { min-width: 0; overflow-wrap: anywhere; }
-.sf-chain-link-host { margin-left: var(--sf-space-2); font-size: 0.85em; }
-.sf-chain-link-snippet { margin: 2px 0 0; font-size: 0.9em; }
-.sf-chain-failed { margin-bottom: var(--sf-space-3); }
-.sf-chain-failed > summary { color: var(--sf-not-reached); font-weight: 600; cursor: pointer; }
-.sf-chain-failed ul { list-style: none; margin: 0; padding: 0; }
-.sf-failure-text { color: var(--sf-ink); font-size: var(--sf-text-sm); }
-
-/* Verdicts and reasons can be unbroken machine text (JSON arrays of shape names): wrap anywhere. */
-.sf-attempt-outcome,
-.sf-run-reason-full,
-.sf-failure-text { overflow-wrap: anywhere; }
-
-.sf-run-goalless > summary { padding: var(--sf-space-2) var(--sf-space-3); color: var(--sf-ink-3); cursor: pointer; font-size: 0.9em; }
-
-/* What the run says it knows: solid for verified or learned, dashed for not understood, plain otherwise. */
-.sf-known[data-known="verified"], .sf-known[data-known="learned"] { border-left: 3px solid var(--sf-reached); padding-left: var(--sf-space-3); }
-.sf-known[data-known="not-understood"] { border: 1px dashed var(--sf-ink-3); border-radius: 6px; padding: var(--sf-space-2) var(--sf-space-3); }
-.sf-known-label { color: var(--sf-ink-3); font-weight: 400; text-transform: none; letter-spacing: 0; }
-.sf-known-line { color: var(--sf-ink-2); border-left: 2px dashed var(--sf-ink-3); padding-left: var(--sf-space-2); margin: var(--sf-space-2) 0 0; }
-
-/* One fold for how a finished run went: attempts, outputs, provenance. */
-.sf-how > summary { cursor: pointer; }
-.sf-how[open] > summary { margin-bottom: var(--sf-space-2); }
-
-/* Threads: repeated asks share one line; the mark is each run's outcome, oldest first. Earlier runs show while the thread is open. */
-.sf-thread-mark { display: inline-flex; align-items: center; gap: 2px; flex: none; }
-.sf-thread-dot { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--sf-ink-3); }
-.sf-thread-dot[data-mark="reached"] { background: var(--sf-reached); border-color: var(--sf-reached); }
-.sf-thread-dot[data-mark="missed"] { background: transparent; border-color: var(--sf-not-reached); }
-/* A run whose record is gone: neither reached nor missed, shown apart. */
-.sf-thread-dot[data-mark="gone"] { background: transparent; border-color: var(--sf-ink-3); border-style: dashed; }
-.sf-verdict[data-state="gone"] { color: var(--sf-ink-3); background: var(--sf-accepted-bg); }
-.sf-thread-count { margin-left: var(--sf-space-1); font-size: var(--sf-text-xs); color: var(--sf-ink-3); font-variant-numeric: tabular-nums; }
-.sf-thread-earlier .sf-run-row { padding-left: var(--sf-space-6); }
-/* The template the system routed a group of its own runs to. */
-.sf-thread-by { margin: 0; padding: var(--sf-space-2) var(--sf-space-3) 0; font-size: var(--sf-text-xs); color: var(--sf-ink-3); overflow-wrap: anywhere; }
+.sf-failure-text { color: var(--sf-ink); font-size: var(--sf-text-sm); overflow-wrap: anywhere; }
 
 /* The one box's context: what the next message will be read as. */
 .sf-box-chip { display: inline-flex; align-items: center; gap: var(--sf-space-1); align-self: center; max-width: 22rem; padding: var(--sf-space-1) var(--sf-space-2); border-radius: 999px; font-size: var(--sf-text-xs); color: var(--sf-ink-3); border: 1px solid var(--sf-rule); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
@@ -1841,39 +1157,6 @@ body { overflow: hidden; }
   .sf-ask-bar:has(> .sf-box-chip:not([data-context="new"])) { flex-wrap: wrap; }
   .sf-ask-bar > .sf-box-chip:not([data-context="new"]) { flex: 1 0 100%; max-width: 100%; }
 }
-
-/* Verdicts kept on a run, beside the judge's. */
-.sf-kept-verdicts { list-style: none; margin: 0 0 var(--sf-space-2); padding: 0; display: grid; gap: var(--sf-space-1); font-size: var(--sf-text-sm); }
-.sf-kept-who { font-weight: 600; }
-.sf-kept-verdicts li[data-agree="false"] { border-left: 2px solid var(--sf-not-reached); padding-left: var(--sf-space-2); }
-.sf-kept-disagree { color: var(--sf-not-reached); }
-
-/* An output a person's answer produced: a label, never a verdict. */
-.sf-person-mark { font-size: var(--sf-text-xs); font-weight: 500; text-transform: none; letter-spacing: 0; padding: 0 var(--sf-space-1); border-radius: 4px; border: 1px solid var(--sf-rule); color: var(--sf-ink-3); }
-/* A person's verdict on a run: a ring when they disagreed with the judge. */
-.sf-thread-dot[data-said="disagree"] { outline: 2px solid var(--sf-waiting); outline-offset: 1px; }
-.sf-thread-disputed { color: var(--sf-waiting); }
-
-/* Gap threads: the system's own work, one thread per gap, under System. */
-.sf-gap-threads { border-bottom: 1px solid var(--sf-rule-strong); padding-block: var(--sf-space-2); }
-.sf-gap-threads-head { margin: 0; padding: var(--sf-space-1) var(--sf-space-4); font-size: var(--sf-text-xs); color: var(--sf-ink-3); text-transform: uppercase; letter-spacing: 0.06em; }
-.sf-gap-thread > summary { display: grid; gap: 2px; padding: var(--sf-space-2) var(--sf-space-4); cursor: pointer; border-bottom: 1px solid var(--sf-rule); }
-.sf-gap-title { font-size: var(--sf-text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.sf-gap-mark { font-size: var(--sf-text-xs); color: var(--sf-ink-3); font-variant-numeric: tabular-nums; }
-.sf-gap-thread[data-status="closed"] .sf-gap-mark { color: var(--sf-reached); }
-.sf-gap-attempts { margin: 0; padding: var(--sf-space-1) var(--sf-space-4) var(--sf-space-2) var(--sf-space-6); font-size: var(--sf-text-xs); display: grid; gap: 2px; }
-.sf-gap-attempts li[data-landed="true"] { color: var(--sf-reached); }
-.sf-gap-when { font-family: var(--sf-font-mono); color: var(--sf-ink-3); margin-right: var(--sf-space-2); }
-
-/* Runs whose reach waits for a person's verdict: each opens the run, where it is graded. */
-.sf-awaiting-verdicts { border-bottom: 1px solid var(--sf-rule-strong); padding-block: var(--sf-space-2); }
-.sf-awaiting-verdicts > ul { margin: 0; padding: 0; list-style: none; }
-.sf-awaiting-head { margin: 0; padding: var(--sf-space-1) var(--sf-space-4); font-size: var(--sf-text-xs); color: var(--sf-ink-3); text-transform: uppercase; letter-spacing: 0.06em; }
-.sf-awaiting-open { display: grid; gap: 2px; width: 100%; text-align: left; padding: var(--sf-space-2) var(--sf-space-4); border: 0; border-bottom: 1px solid var(--sf-rule); background: none; color: inherit; font: inherit; cursor: pointer; }
-.sf-awaiting-verdicts li[aria-current="true"] .sf-awaiting-open { background: var(--sf-rule); }
-.sf-awaiting-goal { font-size: var(--sf-text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.sf-awaiting-mark { font-size: var(--sf-text-xs); font-variant-numeric: tabular-nums; }
-.sf-awaiting-grade { font-size: var(--sf-text-xs); text-decoration: underline; }
 
 /* A person signed in on this surface: who, until when, and the two-field form when signed out. */
 .sf-signin { position: relative; display: inline-flex; align-items: center; gap: var(--sf-space-2); min-width: 0; }

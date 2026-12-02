@@ -65,14 +65,12 @@ const json = { "content-type": "application/json" };
 
 /** Every write route and a body it accepts once a caller is admitted. */
 const WRITES: ReadonlyArray<{ route: string; body: Record<string, unknown> }> = [
-  ...["uiPanel_write", "uiQuestion_write", "human_input", "uiFeedback", "interactorObservation", "interactorEvent",
-    "interactorAssertion", "interactorAttachment", "renderPolicy_write"].map((type) => ({
+  ...["uiPanel_write", "uiQuestion_write", "human_input", "uiFeedback", "renderPolicy_write"].map((type) => ({
     route: "/v2/impulses/resolve",
-    body: { pointer: { type, id: `w-${type}`, title: "t", body: "b", solicitation_id: "s-1", panel_id: "p-1", response_id: "r-1", value: "v", obs_type: "click", event_type: "click", text: "bigger text", pointer: { type: "x" } } },
+    body: { pointer: { type, id: `w-${type}`, title: "t", body: "b", solicitation_id: "s-1", panel_id: "p-1", response_id: "r-1", value: "v", text: "bigger text", pointer: { type: "x" } } },
   })),
   { route: "/api/participation", body: { panel_id: "p-1", panel_revision: 1, response_id: "r-2", kind: "answer", value: "yes" } },
   { route: "/api/discovery/resolve", body: { pointer: { type: "vesselCapability", shape: "x" } } },
-  { route: "/api/observations", body: { obs_type: "click", panel_id: "p-1" } },
   { route: "/api/page-frame", body: { source: "<p>x</p>" } },
 ];
 
@@ -158,7 +156,7 @@ describe("every write route names its caller", () => {
     const r = await post("/v2/impulses/resolve", { pointer: { type: "uiQuestion" } });
     expect(r.status).toBe(200);
     const before = await refusedCount("key_rejected", "keyed-unknown");
-    await post("/api/observations", { obs_type: "click", panel_id: "p-1" }, { Authorization: "ApiKey not-a-real-key" });
+    await post("/api/participation", { panel_id: "p-1", panel_revision: 1, response_id: "r-bad", kind: "answer", value: "yes" }, { Authorization: "ApiKey not-a-real-key" });
     expect(await refusedCount("key_rejected", "keyed-unknown")).toBe(before + 1);
   });
 });
@@ -193,10 +191,6 @@ describe("a stored record carries the admitted caller, not its own claim", () =>
     expect(r.status).toBe(200);
     const { recentFeedback } = await import("../src/store.ts");
     expect(recentFeedback(500).find((f) => f.id === "a-r")).toMatchObject({ caller: { origin: "browser-unverified", label: "browser-unverified" } });
-    const o = await post("/api/observations", { obs_type: "click", panel_id: panel.id }, { Origin: HERE });
-    expect(o.status).toBe(200);
-    const { recentObservations } = await import("../src/store.ts");
-    expect(recentObservations(500).filter((x) => x.panelId === panel.id).at(-1)).toMatchObject({ caller: { origin: "browser-unverified" } });
   });
 
   test("control: an update keeps the creator's stamp, and a panel created unstamped stays unstamped", async () => {

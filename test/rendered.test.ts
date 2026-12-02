@@ -28,7 +28,6 @@ const { act } = React;
 const { QueryClient, QueryClientProvider } = await import(from("@tanstack/react-query"));
 const { LiveControlsProvider } = await import("../ui/src/state/liveControls");
 const { Rendered, RenderBoundary } = await import("../ui/src/components/Rendered");
-const { flushFormDecisions } = await import("../ui/src/lib/exposure-reporter");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -85,18 +84,9 @@ describe("<Rendered>", () => {
     expect(keys).not.toContain("success");
   });
 
-  test("row density records no form decision; full density does", async () => {
-    flushFormDecisions({ rendererBundle: null, presentationVariant: null });
-    posted.length = 0;
+  test("row and full density render cleanly", async () => {
     await mount(React.createElement(Rendered, { content: { ...content, body: '{"only":"row"}' }, density: "row", region: "rail_row" }));
-    flushFormDecisions({ rendererBundle: null, presentationVariant: null });
-    expect(posted.filter((p) => p.body.includes("rail_row")).length).toBe(0);
-
     await mount(React.createElement(Rendered, { content: { ...content, body: '{"full":"yes","n":1}' }, density: "full", region: "evidence_ledger" }));
-    flushFormDecisions({ rendererBundle: null, presentationVariant: null });
-    const recorded = posted.filter((p) => p.body.includes("evidence_ledger"));
-    expect(recorded.length).toBe(1);
-    expect(recorded[0]!.body).toContain('"decided_by":"record"');
   });
 });
 

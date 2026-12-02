@@ -104,33 +104,13 @@ export const METABOB_API_KEY = process.env.METABOB_API_KEY ?? "";
 export const DISCOVERY_SHAPES = [
   "uiPanel_write",
   "uiQuestion_write",
-  // READ side of the escalation channel. uiQuestion_write created panels that
-  // nothing could enumerate, so a gap could ask a human a question and never
-  // learn whether it was answered.
   "uiQuestion",
   "uiFeedback",
-  "interactorObservation",
-  "interactorEvent",
-  "interactorAssertion",
-  "interactorAttachment",
-  // Rendering is a BEHAVIOUR, so it must be steered by a shaped impulse read at
-  // use time — not by a switch compiled into the bundle. `renderPolicy` is that
-  // impulse: the surface reads it every poll and lets it override the built-in
-  // form heuristic, which is demoted from a decision to a prior.
-  // A walk step asking a person, delivered to the surface the person reads and
-  // answered in the one box.
   "human_input",
   "renderPolicy",
   "renderPolicy_write",
-  // What this surface looks like to a person: typography, drawn forms, and the
-  // questions rail per kind (presentation, answer reader, outcomes). Read it
-  // before writing a question here.
   "human_surface:ui_view",
-  // A region's view in force as one row: what human_surface:ui_view {region} answers. Its own shape,
-  // as fs_read answers fileContent, so the walk keeps the read as a row a view write can wait for.
   "uiViewState",
-  // Views for the surface's regions (src/ui-views.ts). The surface KEEPS and DRAWS views;
-  // it never advertises `uiView`, so whatever writes a view is that shape's only producer.
   "uiView_write",
 ] as const;
 

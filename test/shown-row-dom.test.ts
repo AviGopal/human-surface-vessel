@@ -16,7 +16,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test 
 import { teardownDom, trackRoot } from "./setup.ts";
 import { currentView, resetViewsForTest } from "../src/ui-views.ts";
 import { SHOWN_MIN_MS, ShownGate, shownOn } from "../ui/src/lib/shown";
-import { collectCandidates, visibleSlice } from "../ui/src/lib/exposure";
 
 const hex = (c: string): string => c.repeat(64);
 const at = (seq: number): string => `2026-11-16T09:${String(seq).padStart(2, "0")}:00.000Z`;
@@ -290,24 +289,6 @@ describe("what the page shows a signed-in person is their records row, citing no
     expect(document.querySelectorAll("button.sf-landing-row[data-solicitation-id]")).toHaveLength(2);
     expect(written).toHaveLength(1);
     expect(written[0]!["shown"]).toEqual([{ id: A.id, shape: "world_changed" }, { id: B.id, shape: "world_changed" }]);
-  });
-
-  test("must-fail: the exposure tick measures rows drawn as questions the same with or without the shape they now name", async () => {
-    rows = [A, B];
-    const el = await mount(false, QUESTIONS);
-    await settle();
-    const list = el.querySelector(".sf-landing-list")!;
-    const screen = { x: 0, y: 0, width: 400, height: 400 };
-    const named = collectCandidates(list, screen);
-    for (const b of Array.from(list.querySelectorAll("[data-shape]"))) b.removeAttribute("data-shape");
-    const unnamed = collectCandidates(list, screen);
-    expect(named.length).toBe(2);
-    expect(named).toEqual(unnamed);
-    expect(visibleSlice(named)).toEqual(visibleSlice(unnamed));
-    // Its records name only the rows and the screen, never a row's shape.
-    const ticks = observed.filter((o) => o["obs_type"] === "exposure");
-    expect(ticks.length).toBeGreaterThan(0);
-    expect(JSON.stringify(ticks)).not.toContain("world_changed");
   });
 
   test("must-fail: a page out of view writes nothing, however its rows change; back in view, it writes what it shows", async () => {

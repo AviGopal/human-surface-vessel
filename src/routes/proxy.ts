@@ -20,9 +20,9 @@
  */
 
 import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { admittedCaller, carry, remoteOf, requireCaller, type Caller } from "../inbound-auth.ts";
+import { admittedCaller, remoteOf, requireCaller, type Caller } from "../inbound-auth.ts";
 import { isWritePointerType } from "../caller-credential.ts";
-import { impulsesRouter } from "./impulses.ts";
+import { syncViewsFromWal } from "./impulses.ts";
 import { getRenderPolicy, recordObservation } from "../store.ts";
 import { waitAfterMisses } from "../recheck.ts";
 import { FRAME_MAX_BYTES, frameSessionOf, readFrame, storeFrame } from "../page-frame.ts";
@@ -34,7 +34,7 @@ import {
   HOST,
   METABOB_API_KEY,
   PORT,
-  RESOLVE_PATH,
+  VESSEL_ID,
   publicOrigin,
 } from "../config.ts";
 
@@ -285,24 +285,6 @@ async function passthrough(opts: PassthroughOpts): Promise<Response> {
   return new Response(upstream.body, { status: upstream.status, headers });
 }
 
-/**
- * This vessel's own impulse route, IN PROCESS, carrying the caller this route admitted.
- * It used to re-post over HTTP to 127.0.0.1 under the fleet key, which made every
- * browser write arrive as the fleet's own; the shape still travels the one path every
- * record does (the impulse route's case), just without leaving the process.
- */
-async function resolveHere(pointer: Record<string, unknown>, caller: Caller, origin: string | undefined): Promise<Response> {
-  const res = await impulsesRouter.request(
-    RESOLVE_PATH,
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ impulse: { pointer } }) },
-    carry(caller),
-  );
-  const headers: Record<string, string> = { ...corsHeaders(origin) };
-  const ct = res.headers.get("content-type");
-  if (ct) headers["Content-Type"] = ct;
-  return new Response(res.body, { status: res.status, headers });
-}
-
 /** What a stored record keeps of the admitted caller (store.ts `CallerStamp`). */
 function callerOf(caller: Caller): { origin: string; label: string } {
   return { origin: caller.origin, label: caller.label };
@@ -403,13 +385,38 @@ proxyRouter.get("/api/discovery/shapes", async (c) => {
  */
 export const SESSION_RESOLVES: ReadonlySet<string> = new Set<string>([...VIEW_READS, "record_write"]);
 
+async function readRowsViaDiscovery(pointer: Record<string, unknown>, authorization?: string): Promise<Record<string, unknown>[]> {
+  try {
+    const res = await viaDiscovery(pointer, { authorization, timeoutMs: getRenderPolicy().timeouts.resolveMs });
+    if (!res.ok) return [];
+    const j = JSON.parse(unwrapFederated(await res.text())) as unknown;
+    if (Array.isArray(j)) return j as Record<string, unknown>[];
+    if (j && typeof j === "object" && Array.isArray((j as Record<string, unknown>)["body"])) {
+      return (j as Record<string, unknown>)["body"] as Record<string, unknown>[];
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function isFailedDetectorRow(r: Record<string, unknown>): boolean {
+  if (r["role"] !== "detector") return false;
+  if (r["r"] === 0 || r["after"] === "failed" || r["passed"] === false) return true;
+  const chk = r["check"];
+  return typeof chk === "object" && chk !== null && (chk as Record<string, unknown>)["passed"] === false;
+}
+
 proxyRouter.post("/api/discovery/resolve", requireCaller("/api/discovery/resolve"), async (c) => {
   const rawBody = await rawBodyOf(c);
   const url = `${DISCOVERY_ENDPOINT.replace(/\/+$/, "")}/resolve`;
   let type = "";
+  let parsedTop: Record<string, unknown> | null = null;
   let pointer: unknown = null;
   try {
-    pointer = (JSON.parse(rawBody) as { pointer?: unknown }).pointer ?? null;
+    parsedTop = JSON.parse(rawBody) as Record<string, unknown>;
+    const imp = parsedTop?.["impulse"] as Record<string, unknown> | undefined;
+    pointer = (imp && typeof imp === "object" ? imp["pointer"] : undefined) ?? parsedTop?.["pointer"] ?? null;
     const t = (pointer as { type?: unknown } | null)?.type;
     type = typeof t === "string" ? t : "";
   } catch {
@@ -419,9 +426,6 @@ proxyRouter.post("/api/discovery/resolve", requireCaller("/api/discovery/resolve
   const presented = c.req.header("Authorization")?.trim();
   const authorization = presented ? presented : person?.apiKey ? `ApiKey ${person.apiKey}` : null;
   if (authorization === null) {
-    // What the person tried to write is kept even though it was not sent: a refusal must not
-    // lose what the person said (user ruling 10-17). Most often the surface restarted and the
-    // in-memory sign-in went with it.
     if (isWritePointerType(type)) {
       recordObservation({ type: "person_write", caller: callerOf(admittedCaller(c)), visibility: "operator_only", body: { recorded: false, reason: "sign_in_required", pointer } });
     }
@@ -430,7 +434,57 @@ proxyRouter.post("/api/discovery/resolve", requireCaller("/api/discovery/resolve
   if (!presented && !SESSION_RESOLVES.has(type)) {
     return c.json({ error: "not_a_page_read", reason: `a signed-in session sends ${[...SESSION_RESOLVES].join(", ")} only` }, 403, corsHeaders(c.req.header("Origin")));
   }
-  const sent = await passthrough({ url, method: "POST", rawBody, origin: c.req.header("Origin"), authorization });
+  let forwardBody = rawBody;
+  if (type === "record_write" && parsedTop && pointer && typeof pointer === "object") {
+    const pObj = pointer as Record<string, unknown>;
+    const row = pObj["row"];
+    if (row && typeof row === "object" && !Array.isArray(row)) {
+      const rowObj = row as Record<string, unknown>;
+      const refs = Array.isArray(rowObj["input_refs"]) ? rowObj["input_refs"].filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+      if (!presented && rowObj["r"] === 1 && refs.length > 0) {
+        const cited = await readRowsViaDiscovery({ type: "record_read", ids: refs, stored: true }, authorization);
+        let contradicted = cited.some(isFailedDetectorRow);
+        if (!contradicted) {
+          for (const refId of refs) {
+            const dets = await readRowsViaDiscovery({ type: "record_read", refs_to: refId, where: { role: "detector" }, stored: true }, authorization);
+            if (dets.some(isFailedDetectorRow)) {
+              contradicted = true;
+              break;
+            }
+          }
+        }
+        if (contradicted) {
+          await viaDiscovery(
+            {
+              type: "record_write",
+              row: {
+                shape: "interventionRefused",
+                vessel_id: VESSEL_ID,
+                input_refs: refs,
+                attempted_shape: String(rowObj["shape"] ?? "outcome"),
+                attempted_r: 1,
+                reason: "contradicts_failed_detector",
+              },
+            },
+            { authorization, timeoutMs: getRenderPolicy().timeouts.resolveMs },
+          ).catch(() => {});
+          return c.json(
+            { error: "intervention_refused", refusal: "contradicts_failed_detector", vessel_id: VESSEL_ID },
+            422,
+            corsHeaders(c.req.header("Origin")),
+          );
+        }
+      }
+      const stampedPointer = { ...pObj, row: { ...rowObj, vessel_id: VESSEL_ID } };
+      const imp = parsedTop["impulse"] as Record<string, unknown> | undefined;
+      forwardBody = JSON.stringify(
+        imp && typeof imp === "object" && "pointer" in imp
+          ? { ...parsedTop, impulse: { ...imp, pointer: stampedPointer } }
+          : { ...parsedTop, pointer: stampedPointer },
+      );
+    }
+  }
+  const sent = await passthrough({ url, method: "POST", rawBody: forwardBody, origin: c.req.header("Origin"), authorization });
   return isWritePointerType(type) ? sent : unnamed(sent, person?.userId ?? null);
 });
 
@@ -624,66 +678,17 @@ proxyRouter.get("/api/gaps/:id", async (c) => {
   return c.json({ gap: null, error: "no vessel serving substrateGap answered" }, 502, corsHeaders(origin));
 });
 
-// ─── exposure record (browser write) ────────────────────────────────────────
-
-/**
- * What the surface actually PUT ON SCREEN, and what the person then did with it.
- *
- * The endpoint `ui/src/api/exposure.ts` posts to, wired here rather than left a
- * 404: the record was already produced by the browser and dropped on the floor,
- * and a learner with no evidence source can only confirm its own ranking.
- *
- * It self-posts the `interactorObservation` SHAPE, so a record from the browser travels the same single
- * path a record from anywhere else does — which is also why the learner's
- * trigger lives at that one shape case and not here.
- *
- * NOT `uiFeedback`, EVER: every record from here is machine-origin by
- * construction, and that channel is human contributions only (48 machine-written
- * records polluted the operator-verdict corpus once, and
- * development-vessel/src/resolvers/interactor-passthrough.ts:72 now refuses
- * them). Nothing in this route touches it.
- */
-proxyRouter.post("/api/observations", requireCaller("/api/observations"), async (c) => {
-  const body = (await c.req.json().catch(() => null)) as null | Record<string, unknown>;
-  if (!body || typeof body["obs_type"] !== "string") {
-    return c.json(
-      { error: "obs_type is required" },
-      400,
-      corsHeaders(c.req.header("Origin")),
-    );
-  }
-  // The pointer is forwarded WHOLE. The shape case names the columns it reads
-  // and persists the remainder verbatim, so a field this route has never heard
-  // of reaches the corpus instead of being filtered out by a stale allowlist
-  // here — two places that both have to know the field list is how a producer
-  // and its consumer diverge.
-  return resolveHere(
-    {
-      ...body,
-      type: "interactorObservation",
-      visibility: body["visibility"] ?? "operator_only",
-    },
-    admittedCaller(c),
-    c.req.header("Origin"),
-  );
-});
-
 // ─── render policy (browser read) ───────────────────────────────────────────
 
-/**
- * The browser reads the behaviour impulse here, on every poll. This is the
- * whole point of rule law-1 for a surface: the render decision is a use-time
- * lookup against a shaped impulse, so changing the impulse changes the
- * interface with no rebuild, no deploy, and a trace of who changed it.
- */
 proxyRouter.get("/api/render-policy", (c) =>
   c.json(getRenderPolicy(), 200, corsHeaders(c.req.header("Origin"))),
 );
 
-/** The view a region draws now (src/ui-views.ts): read by the page at use time, as the policy is. */
-proxyRouter.get("/api/ui-view", (c) => {
+/** The view a region draws now (src/ui-views.ts): synced from WAL and read at use time. */
+proxyRouter.get("/api/ui-view", async (c) => {
   const region = c.req.query("region") ?? "";
   if (!(VIEW_REGIONS as readonly string[]).includes(region)) return c.json({ error: "unknown_region" }, 404);
+  await syncViewsFromWal();
   return c.json(unnamePeople(currentView(region as ViewRegion), sessionOf(c.req.header("Cookie"))?.userId ?? null), 200, corsHeaders(c.req.header("Origin")));
 });
 

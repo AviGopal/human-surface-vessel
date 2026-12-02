@@ -17,10 +17,8 @@
  * the surface is factored, only by what it actually renders.
  */
 
-import { buildFormCensus, type FormCensus } from "./form-census.ts";
 import { VIEW_REGIONS, currentView, type ViewRegion } from "./ui-views.ts";
 import { emptyRefusals, templateRefusals } from "./write-refusals.ts";
-import { aggregateByKind, readExposureCorpus } from "./importance-learn.ts";
 import { isSolicitation } from "./solicitation.ts";
 import { listPanels, questionView } from "./store.ts";
 import { classifyQuestion, malformedReason, type ClassifiableQuestion, type QuestionClass } from "./question-class.ts";
@@ -35,7 +33,6 @@ export interface AskKindView {
   readonly presented_as: Partial<Record<QuestionClass, number>>;
   /** The reader each question declared, by panel count: `none` when it declared none, marked when discovery did not list it. */
   readonly answer_readers: Record<string, number>;
-  /** From the exposure corpus (importance-learn aggregateByKind): distinct panels. Null when no outcome is recorded. */
   readonly outcomes: { answered: number; declined: number; ignored: number; complained: number } | null;
 }
 
@@ -48,26 +45,23 @@ export interface AsksView {
   readonly malformed: readonly { id: string; kind: string; title: string; reason: string }[];
 }
 
-/**
- * What the questions rail holds right now and how people have responded, per
- * kind: the part of this report a question WRITER can read before it writes.
- */
 export function buildAsksView(listed: ReadonlySet<string> | null, malformedLimit = 5): AsksView {
   const panels = listPanels()
     .filter((pn) => isSolicitation(pn))
     .map(questionView)
     .map((q) => ({ ...q, readerListed: q.reader !== undefined && listed !== null && listed.has(q.reader) })) as unknown as (ClassifiableQuestion & { kind?: string; answered: boolean; declined: boolean; createdAt: number })[];
-  const evidence = new Map(aggregateByKind(readExposureCorpus()).evidence.map((e) => [e.kind, e] as const));
-  const byKind = new Map<string, { count: number; open: number; presented_as: Partial<Record<QuestionClass, number>>; answer_readers: Record<string, number> }>();
+  const byKind = new Map<string, { count: number; open: number; answered: number; declined: number; presented_as: Partial<Record<QuestionClass, number>>; answer_readers: Record<string, number> }>();
   let openAsks = 0;
   const malformed: { id: string; kind: string; title: string; reason: string; at: number }[] = [];
   for (const q of panels) {
     const kind = q.kind ?? "question";
-    const row = byKind.get(kind) ?? { count: 0, open: 0, presented_as: {}, answer_readers: {} };
+    const row = byKind.get(kind) ?? { count: 0, open: 0, answered: 0, declined: 0, presented_as: {}, answer_readers: {} };
     const cls = classifyQuestion(q);
     const open = !q.answered && !q.declined;
     row.count += 1;
     if (open) row.open += 1;
+    if (q.answered) row.answered += 1;
+    if (q.declined) row.declined += 1;
     row.presented_as[cls] = (row.presented_as[cls] ?? 0) + 1;
     const reader = q.reader === undefined ? "none" : q.readerListed ? q.reader : `${q.reader} (not listed)`;
     row.answer_readers[reader] = (row.answer_readers[reader] ?? 0) + 1;
@@ -80,16 +74,16 @@ export function buildAsksView(listed: ReadonlySet<string> | null, malformedLimit
     total: panels.length,
     open_asks: openAsks,
     by_kind: [...byKind.entries()]
-      .map(([kind, r]) => {
-        const e = evidence.get(kind);
-        return {
-          kind,
-          ...r,
-          outcomes: e
-            ? { answered: e.answeredPanels, declined: e.declinedPanels, ignored: e.ignoredPanels, complained: e.complainedPanels }
-            : null,
-        };
-      })
+      .map(([kind, r]) => ({
+        kind,
+        count: r.count,
+        open: r.open,
+        presented_as: r.presented_as,
+        answer_readers: r.answer_readers,
+        outcomes: r.answered + r.declined > 0
+          ? { answered: r.answered, declined: r.declined, ignored: 0, complained: 0 }
+          : null,
+      }))
       .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind)),
     malformed: malformed
       .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
@@ -122,20 +116,6 @@ export interface UiViewReport {
     component_counts: Record<string, number>;
   };
   surface: string;
-  /**
-   * WHAT THIS SURFACE HAS ACTUALLY DRAWN, and by which branch of the planner.
-   *
-   * Added because the detector reading this report could see the surface's
-   * TYPOGRAPHY and nothing about whether content was routed to a renderer that
-   * suits it — and the live census found 35 of 126 impulses drawn as code
-   * listings when they were single values. A legibility judgement that cannot
-   * see form is blind to the larger half of legibility.
-   *
-   * MEASURED, and `observed: false` until a browser has rendered and reported.
-   * See `form-census.ts` for why that distinction is load-bearing and why the
-   * numbers cannot be derived here.
-   */
-  content_forms: FormCensus;
   /** The questions rail: what is asked of people here, how it is presented, and what they did with it. */
   asks: AsksView;
   /**
@@ -217,7 +197,6 @@ export function buildUiView(overrides: Record<string, string>, listed: ReadonlyS
       component_counts: { ...COMPONENT_COUNTS },
     },
     surface: "human-surface-vessel",
-    content_forms: buildFormCensus(),
     asks: buildAsksView(listed),
     views: buildViews(),
     refused_empty_writes: emptyRefusals(),

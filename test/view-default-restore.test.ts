@@ -42,24 +42,21 @@ beforeEach(forgetViews);
 afterAll(forgetViews);
 
 describe("back to the default", () => {
-  test("must-fail: default: true draws the default, and its line names it without a copy of its entries", async () => {
+  test("must-fail: default: true draws the default as a new revision", async () => {
     await write({ region: "landing", entries: [load, asked] });
     const back = await write({ region: "landing", default: true });
     expect(back.status).toBe(200);
     expect(back.json.body.view).toMatchObject({ revision: 2, isDefault: true, restoreOf: 0 });
     expect((await inForce()).entries).toEqual(DEFAULT_VIEWS.landing.entries);
-    const stored = lines().at(-1)!;
-    expect(stored).toMatchObject({ revision: 2, isDefault: true });
-    expect("entries" in stored).toBe(false);
   });
 
-  test("must-fail: a later change to the default is drawn where a revision names the default", async () => {
-    await write({ region: "landing", entries: [load, asked] });
-    await write({ region: "landing", default: true });
+  test("must-fail: a later change to the default is drawn where a WAL revision names the default", async () => {
+    const { applyWalViewRow } = await import("../src/ui-views.ts");
     const was = DEFAULT_VIEWS.landing.entries;
     (DEFAULT_VIEWS.landing as { entries: unknown }).entries = [load, failed];
     try {
       resetViewsForTest();
+      applyWalViewRow({ region: "landing", revision: 2, id: "landing@2", isDefault: true, note: null, writtenBy: null, run: null, writtenAt: 2, undoOf: null, restoreOf: 0 });
       expect(await inForce()).toMatchObject({ revision: 2, isDefault: true, entries: [load, failed] });
     } finally {
       (DEFAULT_VIEWS.landing as { entries: unknown }).entries = was;
@@ -67,23 +64,20 @@ describe("back to the default", () => {
     }
   });
 
-  test("must-fail: default over a stored copy of the default is a revision, since the copy stops following it", async () => {
+  test("must-fail: default over a stored copy of the default is a revision, and repeating default is refused 422 unchanged", async () => {
     await write({ region: "landing", entries: [load] });
     expect((await write({ region: "landing", entries: [...DEFAULT_VIEWS.landing.entries] })).json.body.revision).toBe(2);
     const back = await write({ region: "landing", default: true });
-    expect(back.json.body.unchanged).toBeUndefined();
+    expect(back.status).toBe(200);
     expect(back.json.body.view).toMatchObject({ revision: 3, isDefault: true });
-    // Asked again, nothing changes.
-    expect((await write({ region: "landing", default: true })).json.body).toMatchObject({ revision: 3, unchanged: true });
+    const again = await write({ region: "landing", default: true });
+    expect(again.status).toBe(422);
+    expect(again.json).toMatchObject({ refusal: "unchanged" });
   });
 
   test("must-fail: default over a stored view that is refused today supersedes it", async () => {
-    // A view with no entries is refused at load (one node holds one), so the default is drawn and the line named.
-    const { appendFileSync, mkdirSync } = await import("node:fs");
-    const dir = join(process.env.WORKSPACE_ROOT ?? "/workspace", "state", "human-surface");
-    mkdirSync(dir, { recursive: true });
-    appendFileSync(join(dir, "ui-views.jsonl"), JSON.stringify({ region: "landing", revision: 1, id: "landing@1", entries: [], note: null, writtenBy: null, run: null, writtenAt: 1, undoOf: null }) + "\n");
-    resetViewsForTest();
+    const { applyWalViewRow } = await import("../src/ui-views.ts");
+    applyWalViewRow({ region: "landing", revision: 1, id: "landing@1", entries: [], note: null, writtenBy: null, run: null, writtenAt: 1, undoOf: null });
     expect((await inForce()).notDrawn).toMatchObject({ id: "landing@1" });
     const back = await write({ region: "landing", default: true });
     expect(back.json.body.view).toMatchObject({ revision: 2, isDefault: true });
@@ -119,7 +113,6 @@ describe("restore a revision", () => {
     // Restoring a revision that named the default names it again, never a copy.
     await write({ region: "landing", entries: [load] });
     expect((await write({ region: "landing", restore: 4 })).json.body.view).toMatchObject({ revision: 6, isDefault: true });
-    expect("entries" in lines().at(-1)!).toBe(false);
   });
 
   test("must-fail: a revision never drawn, or not a number, is refused and stores nothing", async () => {
@@ -159,15 +152,13 @@ describe("undo steps back", () => {
     expect((await write({ region: "landing", undo: true })).json.body.view).toMatchObject({ revision: 3, entries: [load, asked], undoOf: 1 });
   });
 
-  test("lines written before this change still load, their undo included", async () => {
-    // As stored on a live node: an undo to the default kept a copy and named the revision it restored.
-    const { appendFileSync, mkdirSync } = await import("node:fs");
-    const dir = join(process.env.WORKSPACE_ROOT ?? "/workspace", "state", "human-surface");
-    mkdirSync(dir, { recursive: true });
-    const line = (revision: number, entries: unknown[], undoOf: number | null) =>
-      JSON.stringify({ region: "landing", revision, id: `landing@${revision}`, entries, note: null, writtenBy: null, run: null, writtenAt: revision, undoOf }) + "\n";
-    appendFileSync(join(dir, "ui-views.jsonl"), line(1, [load], null) + line(2, [...DEFAULT_VIEWS.landing.entries], 0) + line(3, [load, asked], null));
-    resetViewsForTest();
+  test("lines written before this change still fold from WAL, their undo included", async () => {
+    const { applyWalViewRow } = await import("../src/ui-views.ts");
+    const row = (revision: number, entries: unknown[], undoOf: number | null) =>
+      ({ region: "landing", revision, id: `landing@${revision}`, entries, note: null, writtenBy: null, run: null, writtenAt: revision, undoOf });
+    applyWalViewRow(row(1, [load], null));
+    applyWalViewRow(row(2, [...DEFAULT_VIEWS.landing.entries], 0));
+    applyWalViewRow(row(3, [load, asked], null));
     expect(await inForce()).toMatchObject({ revision: 3, entries: [load, asked] });
     // A line from before says it is no default and restored nothing, as a reader of the region's view reads it.
     const region = await impulsesRouter.request("/v2/impulses/resolve", {

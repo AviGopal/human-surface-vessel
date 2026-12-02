@@ -40,13 +40,11 @@ describe("a view names reads only", () => {
     }
   });
 
-  test("must-fail: a stored view naming a tool's shape is passed over when it loads, and the default is drawn", async () => {
+  test("must-fail: a WAL view naming a tool's shape is passed over when folded, and the default is drawn", async () => {
     await forgetViews();
-    const file = join(process.env.WORKSPACE_ROOT!, "state", "human-surface", "ui-views.jsonl");
-    mkdirSync(join(process.env.WORKSPACE_ROOT!, "state", "human-surface"), { recursive: true });
+    const { applyWalViewRow } = await import("../src/ui-views.ts");
     for (const [i, type] of TOOLS.entries()) {
-      appendFileSync(file, JSON.stringify({ region: "landing", revision: i + 1, id: `landing@${i + 1}`, entries: [{ pointer: { type }, form: "fields" }], note: null, writtenBy: null, run: null, writtenAt: 1, undoOf: null }) + "\n");
-      resetViewsForTest();
+      applyWalViewRow({ region: "landing", revision: i + 1, id: `landing@${i + 1}`, entries: [{ pointer: { type }, form: "fields" }], note: null, writtenBy: null, run: null, writtenAt: 1, undoOf: null });
       const v = currentView("landing");
       expect(v.revision).toBe(0);
       expect(v.notDrawn).toMatchObject({ id: `landing@${i + 1}`, refusal: "bad_entry" });

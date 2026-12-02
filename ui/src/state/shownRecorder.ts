@@ -11,8 +11,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { useSession } from "../api/session";
 import { writeShown } from "../api/client";
-import { readConditions } from "../lib/exposure";
-import { ShownGate, shownOn, shownRow } from "../lib/shown";
+import { ShownGate, readConditions, shownOn, shownRow } from "../lib/shown";
 
 /** How long the page is still before what it shows is measured: a row passing under a scroll was not shown. */
 const SETTLE_MS = 1_000;

@@ -173,42 +173,38 @@ describe("uiView_write", () => {
     expect(u3.json.body.view.entries.length).toBe(6);
   });
 
-  test("must-fail: an identical view is unchanged, whatever its note, and writes no revision", async () => {
+  test("must-fail: an identical view is refused as unchanged (422), whatever its note, and writes no revision", async () => {
     await write({ region: "landing", entries: [load, asked] });
     const same = await write({ region: "landing", entries: [load, asked], note: "a different note" });
-    expect(same.status).toBe(200);
-    expect(same.json.body).toMatchObject({ unchanged: true, revision: 1 });
+    expect(same.status).toBe(422);
+    expect(same.json).toMatchObject({ resolved: false, refusal: "unchanged" });
     const reordered = await write({ region: "landing", entries: [asked, load] });
     expect(reordered.json.body).toMatchObject({ revision: 2 });
-    expect(reordered.json.body.unchanged).toBeUndefined();
     const reshown = await write({ region: "landing", entries: [{ ...asked, show: 5 }, load] });
     expect(reshown.json.body.revision).toBe(3);
     await forgetViews();
-    expect((await write({ region: "landing", entries: currentView("landing").entries })).json.body).toMatchObject({ unchanged: true, revision: 0 });
+    const sameDef = await write({ region: "landing", entries: currentView("landing").entries });
+    expect(sameDef.status).toBe(422);
+    expect(sameDef.json).toMatchObject({ refusal: "unchanged" });
   });
 
-  test("must-fail: views survive a restart, and a newer stored view refused today is passed over by name", async () => {
+  test("must-fail: WAL views fold cleanly, and a newer stored view refused today is passed over by name", async () => {
+    const { applyWalViewRow } = await import("../src/ui-views.ts");
     await write({ region: "landing", entries: [load, asked] });
-    const file = join(process.env.WORKSPACE_ROOT!, "state", "human-surface", "ui-views.jsonl");
-    // A view in the earlier form, as one node holds it (landing@2, blocks ["needs_you"]).
-    appendFileSync(file, JSON.stringify({ region: "landing", revision: 2, id: "landing@2", blocks: ["needs_you"], limits: {}, reports: [] }) + "\n");
-    resetViewsForTest();
+    applyWalViewRow({ region: "landing", revision: 2, id: "landing@2", blocks: ["needs_you"], limits: {}, reports: [] });
     const v = currentView("landing");
     expect(v).toMatchObject({ revision: 1, entries: [load, asked] });
     expect(v.notDrawn).toMatchObject({ id: "landing@2", refusal: "unknown_field" });
     expect(v.notDrawn!.detail).toContain("blocks");
-    // The next write goes past every stored line, drawn or not, and clears the notice.
     const w = await write({ region: "landing", entries: [load] });
     expect(w.json.body.revision).toBe(3);
     expect(currentView("landing").notDrawn).toBeNull();
   });
 
   test("must-fail: a view whose only stored revision is refused today draws the default and says so", async () => {
-    const file = join(process.env.WORKSPACE_ROOT!, "state", "human-surface", "ui-views.jsonl");
-    await write({ region: "landing", entries: [load] });
+    const { applyWalViewRow } = await import("../src/ui-views.ts");
     await forgetViews();
-    appendFileSync(file, JSON.stringify({ region: "landing", revision: 2, id: "landing@2", blocks: ["needs_you"], limits: {}, reports: [] }) + "\n");
-    resetViewsForTest();
+    applyWalViewRow({ region: "landing", revision: 2, id: "landing@2", blocks: ["needs_you"], limits: {}, reports: [] });
     const r = await read("landing");
     expect(r.json).toMatchObject({ revision: 0, id: "landing@0", notDrawn: { id: "landing@2", refusal: "unknown_field" } });
   });
@@ -318,16 +314,11 @@ describe("human_surface:ui_view {region}: the view a writer of views reads befor
   });
 });
 
-describe("the views are this surface's own data, so discovery sends a node's view calls to its own surface", () => {
-  test("must-fail: the view read, write and state are advertised held by this vessel, and nothing else is", () => {
-    const p = REGISTRATION_PAYLOAD as unknown as { vesselId: string; shapes: string[]; shape_policies: Record<string, { distribution_policy: string; holder: string }> };
-    expect(Object.keys(p.shape_policies).sort()).toEqual(["human_surface:ui_view", "uiViewState", "uiView_write"]);
-    for (const [shape, policy] of Object.entries(p.shape_policies)) {
-      expect(p.shapes).toContain(shape);
-      expect(policy.distribution_policy).toBe("stateful_data_owner_pin");
-      // discovery's isHolderRow: the holder names the row's own vessel after "@".
-      expect(policy.holder.slice(policy.holder.indexOf("@") + 1)).toBe(p.vesselId.split("@")[0]);
-    }
+describe("views replicate over records WAL with no stateful_data_owner_pin", () => {
+  test("must-fail: REGISTRATION_PAYLOAD carries no stateful_data_owner_pin and declares uiViewState input for uiView_write", () => {
+    const p = REGISTRATION_PAYLOAD as unknown as { shape_policies?: unknown; shape_consumes?: Record<string, unknown> };
+    expect(p.shape_policies).toBeUndefined();
+    expect(p.shape_consumes?.["uiView_write"]).toEqual([{ shape: "uiViewState", binds: { region: "region" } }]);
   });
 });
 

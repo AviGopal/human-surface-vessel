@@ -10,7 +10,6 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { fetchQuestions, type ParticipationResponse, type Question, type QuestionClasses, type QuestionPage, type Ranking } from "../api/participation";
-import { reportExposureAct } from "../lib/exposure-reporter";
 import { sortRuns } from "../lib/sort";
 import { FOLDED, classifyQuestion } from "../lib/questionClass";
 import { useLiveControls } from "./liveControls";
@@ -144,8 +143,6 @@ export function QuestionsProvider({ children }: { children: ReactNode }): ReactN
 
   const recordReceipt = useCallback(
     (receipt: ParticipationResponse) => {
-      // Answered and declined stay distinct; an ask-level act keeps its ask id.
-      reportExposureAct(receipt.panelId, receipt.kind === "dismiss" ? "declined" : "answered", receipt.askId);
       setSnapshot(
         (previous) =>
           previous?.map((question) => {

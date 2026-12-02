@@ -33,23 +33,13 @@ import {
   discoveryStatus,
   startDiscoveryRegistration,
 } from "./discovery-registration.ts";
-import { impulsesRouter } from "./routes/impulses.ts";
+import { impulsesRouter, syncWalState } from "./routes/impulses.ts";
 import { inboundAuthCounts } from "./inbound-auth.ts";
 import { sessionOf } from "./person-session.ts";
 import { unnamePeople } from "./unname.ts";
 import { participationRouter } from "./routes/participation.ts";
 import { cookieSecure, corsHeaders, listedShapes, proxyRouter, refuseForeignOriginWrites } from "./routes/proxy.ts";
-import {
-  counts,
-  listPanels,
-  recentAsserts,
-  recentAttachments,
-  recentEvents,
-  recentFeedback,
-  recentObservations,
-  signatureInputs,
-  subscribe,
-} from "./store.ts";
+import { counts, subscribe } from "./store.ts";
 
 import type { MiddlewareHandler } from "hono";
 import { FRAME_PATH, FRAME_POLICY, frameSessionOf, newFrameSessionCookie } from "./page-frame.ts";
@@ -133,20 +123,6 @@ app.route("/", participationRouter);
 app.route("/", proxyRouter);
 
 // ─── Local read surface for the UI ──────────────────────────────────────────
-
-// Who wrote a question, answer or observation is named only to that person (unname.ts).
-app.get("/api/state", (c) =>
-  c.json(unnamePeople({
-    panels: listPanels(),
-    feedback: recentFeedback(20),
-    observations: recentObservations(20),
-    events: recentEvents(50),
-    asserts: recentAsserts(30),
-    attachments: recentAttachments(30),
-  }, sessionOf(c.req.header("Cookie"))?.userId ?? null)),
-);
-
-app.get("/api/signature-inputs", (c) => c.json(signatureInputs()));
 
 /** Server-sent events so the surface updates without polling. */
 app.get("/api/stream", (c) => {
@@ -308,6 +284,7 @@ app.post("/resolve", async (c) => {
 
   // `human_surface:ui_view` is the name ui_legibility_scan asks for first; same report.
   if (type === "obsidian:ui_view" || type === "human_surface:ui_view") {
+    await syncWalState();
     // `.content` as a JSON STRING is the detector's expected envelope.
     return c.json({ content: JSON.stringify(unnamePeople(buildUiView(getRenderPolicy().tokenOverrides, await listedShapes()), sessionOf(c.req.header("Cookie"))?.userId ?? null)), metadata: { shape: type } });
   }

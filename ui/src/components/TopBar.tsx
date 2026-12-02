@@ -13,7 +13,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { writeAsk, writeComplaint, type RowWrite } from "../api/client";
 import { sendContribution } from "../api/participation";
 import { contributionContent } from "../lib/interaction";
-import { reportExposureAct } from "../lib/exposure-reporter";
 import { barePrefix, boxWords, readComplaint, readReplyPhrase, REPLY_PHRASES, type BoxContext, NEW_ASK } from "../lib/box";
 import { useLiveControls } from "../state/liveControls";
 import { useQuestions } from "../state/questions";
@@ -134,7 +133,6 @@ export function TopBar({
         {
           onSuccess: (got) => {
             if (got.ok) {
-              if (complaintRegion) reportExposureAct(complaintRegion, "complained");
               setEcho(`Complaint recorded (record #${got.seq}).`);
               cleared();
               return;

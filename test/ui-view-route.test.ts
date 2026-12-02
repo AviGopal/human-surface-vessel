@@ -78,12 +78,12 @@ describe("a region's view through the routes", () => {
     expect((await report()).run).toBeNull();
   });
 
-  test("must-fail: a write naming exactly the view in force succeeds as unchanged and writes no revision", async () => {
+  test("must-fail: a write naming exactly the view in force is refused as unchanged (422) and writes no revision", async () => {
     await write({ region: "landing", entries: [load, { ...asked, show: 4 }] });
     const before = await read();
     const again = await write({ region: "landing", entries: [load, { ...asked, show: 4 }] });
-    expect(again.status).toBe(200);
-    expect(again.json).toMatchObject({ resolved: true, success: true, body: { unchanged: true, revision: before.json.revision } });
+    expect(again.status).toBe(422);
+    expect(again.json).toMatchObject({ resolved: false, success: false, refusal: "unchanged" });
     expect((await read()).json.revision).toBe(before.json.revision);
   });
 

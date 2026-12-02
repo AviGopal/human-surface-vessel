@@ -13,15 +13,13 @@
  */
 
 import { Hono } from "hono";
-import { DISCOVERY_ENDPOINT, DISCOVERY_SHAPES, METABOB_API_KEY, RESOLVE_PATH, type DiscoveryShape } from "../config.ts";
+import { DISCOVERY_ENDPOINT, DISCOVERY_SHAPES, METABOB_API_KEY, RESOLVE_PATH, VESSEL_ID, type DiscoveryShape } from "../config.ts";
 import {
   acceptedClassification,
+  applyWalAnswer,
+  applyWalQuestion,
   asVisibility,
-  recordAssertion,
-  recordAttachment,
-  recordEvent,
   recordFeedback,
-  recordObservation,
   upsertPanel,
   getPanel,
   listPanels,
@@ -30,27 +28,113 @@ import {
   ParticipationConflict,
   type Ask,
   type Panel,
-  type InteractorEvent,
-  type Observation,
-  type ExposureOutcome,
+  type ImportanceWeights,
   getRenderPolicy,
   writeRenderPolicy,
   RENDER_POLICY_PATCH_KEYS,
 } from "../store.ts";
-import { explainRanking, rankPanels, type ImportanceWeights } from "../importance.ts";
-import { MIN_KIND_WEIGHT, runImportanceLearningPass } from "../importance-learn.ts";
 import { knownGapStatus, listedShapes, refreshGapStatuses } from "./proxy.ts";
 import { classifyQuestion, gapIdForPanel, isUnfilledTemplate, type QuestionClass } from "../question-class.ts";
-import { FORM_LEARNER_ID, runFormLearningPass } from "../form-learn.ts";
 import { buildUiView } from "../ui-view.ts";
 import { recheckPatch } from "../recheck.ts";
 import { LIMITS } from "../limits.ts";
 import { TIMEOUTS } from "../timeouts.ts";
-import { VIEW_REGIONS, currentView, restoreView, runOf, undoView, writeView, type ViewRegion } from "../ui-views.ts";
+import { VIEW_REGIONS, applyWalViewRow, currentView, restoreView, runOf, undoView, writeView, type ViewRegion } from "../ui-views.ts";
 import { countEmptyRefusal, countTemplateRefusal } from "../write-refusals.ts";
 import { admitCaller, type Caller } from "../inbound-auth.ts";
 import { sessionOf } from "../person-session.ts";
 import { unnamePeople } from "../unname.ts";
+
+const walSeq: Record<"uiViewState" | "uiQuestion" | "uiAnswer", number> = { uiViewState: 0, uiQuestion: 0, uiAnswer: 0 };
+
+export function resetWalSyncForTest(): void {
+  walSeq.uiViewState = 0;
+  walSeq.uiQuestion = 0;
+  walSeq.uiAnswer = 0;
+}
+
+function walHeaders(): Record<string, string> {
+  return { "Content-Type": "application/json", ...(METABOB_API_KEY ? { Authorization: `ApiKey ${METABOB_API_KEY}` } : {}) };
+}
+
+function extractRows(json: unknown): Record<string, unknown>[] {
+  if (Array.isArray(json)) return json as Record<string, unknown>[];
+  if (json && typeof json === "object") {
+    const o = json as Record<string, unknown>;
+    if (Array.isArray(o["body"])) return o["body"] as Record<string, unknown>[];
+    if (Array.isArray(o["content"])) return o["content"] as Record<string, unknown>[];
+    if (o["content"] && typeof o["content"] === "object" && Array.isArray((o["content"] as Record<string, unknown>)["body"])) {
+      return (o["content"] as Record<string, unknown>)["body"] as Record<string, unknown>[];
+    }
+  }
+  return [];
+}
+
+async function writeWalRow(row: Record<string, unknown>): Promise<void> {
+  try {
+    await fetch(`${DISCOVERY_ENDPOINT.replace(/\/+$/, "")}/resolve`, {
+      method: "POST",
+      headers: walHeaders(),
+      body: JSON.stringify({ pointer: { type: "record_write", writer: VESSEL_ID, role: "surface", row: { ...row, vessel_id: VESSEL_ID } } }),
+      signal: AbortSignal.timeout(getRenderPolicy().timeouts.resolveMs),
+    });
+  } catch {
+    /* discovery or records unreachable; local projection remains intact */
+  }
+}
+
+async function syncWalShape(shape: "uiViewState" | "uiQuestion" | "uiAnswer", apply: (r: Record<string, unknown>) => void): Promise<void> {
+  try {
+    const res = await fetch(`${DISCOVERY_ENDPOINT.replace(/\/+$/, "")}/resolve`, {
+      method: "POST",
+      headers: walHeaders(),
+      body: JSON.stringify({ pointer: { type: "record_read", shape, after_seq: walSeq[shape] } }),
+      signal: AbortSignal.timeout(getRenderPolicy().timeouts.resolveMs),
+    });
+    if (!res.ok) return;
+    const rows = extractRows(await res.json().catch(() => null));
+    for (const r of rows) {
+      const s = typeof r["seq"] === "number" ? r["seq"] : 0;
+      if (s > walSeq[shape]) walSeq[shape] = s;
+      apply(r);
+    }
+  } catch {
+    /* discovery or records unreachable */
+  }
+}
+
+export async function syncViewsFromWal(): Promise<void> {
+  await syncWalShape("uiViewState", applyWalViewRow);
+}
+
+export async function syncParticipationFromWal(): Promise<void> {
+  await syncWalShape("uiQuestion", applyWalQuestion);
+  await syncWalShape("uiAnswer", applyWalAnswer);
+}
+
+export async function syncWalState(): Promise<void> {
+  await Promise.all([syncViewsFromWal(), syncParticipationFromWal()]);
+}
+
+function rankQuestions<T extends { id: string; kind: string; importance: string; updatedAt: number; answered: boolean; declined: boolean }>(
+  items: readonly T[],
+  w: ImportanceWeights,
+  nowMs: number,
+): Array<{ panel: T; score: number; because: string[] }> {
+  return items
+    .map((panel) => {
+      const kw = w.byKind[panel.kind] ?? 1;
+      const dw = w.declaredImportance[panel.importance] ?? 1;
+      const open = !panel.answered && !panel.declined;
+      const boost = open ? w.unansweredBoost : 0;
+      const days = Math.max(0, (nowMs - panel.updatedAt) / 86_400_000);
+      const age = days * w.agePerDay;
+      const score = kw + dw + boost + age;
+      const because = [`kind=${panel.kind}(${kw})`, `importance=${panel.importance}(${dw})`, ...(open ? [`unanswered(+${boost})`] : [])];
+      return { panel, score, because };
+    })
+    .sort((a, b) => b.score - a.score || b.panel.updatedAt - a.panel.updatedAt || a.panel.id.localeCompare(b.panel.id));
+}
 
 type Pointer = Record<string, unknown>;
 
@@ -126,106 +210,7 @@ function hasQuestionContent(pointer: Record<string, unknown>): boolean {
   return filled(pointer["title"]) || filled(pointer["body"]) || (Array.isArray(asksList) && asksList.length > 0);
 }
 
-/**
- * `exposure` and `exposure_outcome` are the exposure corpus — what the surface
- * put on screen and what became of it. They arrive on `interactorObservation`
- * (the channel already advertised and served here) rather than on a minted
- * shape, which is what ui/src/api/exposure.ts posts and what the importance
- * learner reads.
- */
-const OBSERVATION_TYPES = [
-  "click",
-  "dwell",
-  "scroll",
-  "focus",
-  "exposure",
-  "exposure_outcome",
-  /**
-   * WHICH FORM THE SURFACE CHOSE FOR A PAYLOAD, AND WHICH BRANCH CHOSE IT.
-   *
-   * On the same channel as the exposure corpus, for the same reason: it is an
-   * unconstrained append-only observation channel this vessel already
-   * advertises and serves, and a `uiFormDecision` shape would split the channel
-   * for no capability it cannot express (law 3).
-   *
-   * It is the PREREQUISITE for any form learning, not the learning itself.
-   * Until this existed, the surface decided how to draw every impulse and
-   * recorded nothing about having decided — so there was no decision for a
-   * reward to attach to, whichever mechanism eventually supplies the reward.
-   */
-  "form_decision",
-  /** A person's choice of a different form for one payload: read by the form learner. */
-  "form_choice",
-  /** A verdict on a run from any source, kept as an observation (body: dispatch_id, verdict, source, …). */
-  "verdict",
-  /** What upstream answered when a verdict was forwarded (body: dispatch_id, verdict_at, status, recorded, reason). */
-  "verdict_delivery",
-] as const;
-const EXPOSURE_OUTCOMES = ["answered", "declined", "complained", "shown_not_acted"] as const;
-
-/**
- * Pointer keys the observation case consumes into named columns. Everything
- * else on an exposure pointer is persisted VERBATIM under `body` — the record
- * carries `visible_in_viewport[]`, `renderer_bundle`, `candidates_total`,
- * `unobservable[]` and more, and the previous version of this case kept six
- * fields and dropped the rest, which would have left the learner's corpus
- * unable to say what conditions produced an outcome.
- */
-const OBSERVATION_COLUMN_KEYS = new Set([
-  "type",
-  "obs_type",
-  "observation_type",
-  "event_type",
-  "kind",
-  "panel_id",
-  "panelId",
-  "ask_id",
-  "askId",
-  "duration_ms",
-  "durationMs",
-  "position",
-  "visibility",
-  "outcome",
-  "outcome_scope",
-  "outcomeScope",
-  "exposure_count",
-  "exposureCount",
-  "inferred",
-  "scan_status",
-  "scanStatus",
-]);
-
-function exposureOutcome(p: Pointer): ExposureOutcome | undefined {
-  const v = p["outcome"];
-  return (EXPOSURE_OUTCOMES as readonly string[]).includes(String(v))
-    ? (v as ExposureOutcome)
-    : undefined;
-}
-
-function observationBody(p: Pointer): Record<string, unknown> | undefined {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(p)) {
-    if (OBSERVATION_COLUMN_KEYS.has(k)) continue;
-    out[k] = v;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-const EVENT_TYPES = ["click", "dismiss", "expand", "collapse", "focus", "fetch"] as const;
 const FEEDBACK_KINDS = ["answer", "reaction", "dismiss"] as const;
-
-function observationType(p: Pointer): Observation["type"] | undefined {
-  const v = p["obs_type"] ?? p["observation_type"] ?? p["event_type"] ?? p["kind"];
-  return (OBSERVATION_TYPES as readonly string[]).includes(String(v))
-    ? (v as Observation["type"])
-    : undefined;
-}
-
-function eventType(p: Pointer): InteractorEvent["type"] | undefined {
-  const v = p["event_type"] ?? p["kind"] ?? p["action"];
-  return (EVENT_TYPES as readonly string[]).includes(String(v))
-    ? (v as InteractorEvent["type"])
-    : undefined;
-}
 
 function feedbackKind(p: Pointer): "answer" | "reaction" | "dismiss" {
   const v = p["kind"] ?? p["feedback_kind"];
@@ -328,10 +313,12 @@ function importanceWeightsPatch(
       // Refused rather than silently clamped, because a caller who asked for
       // an invisible kind should be told the request was not honoured. The
       // floor matches the learner's own MIN_KIND_WEIGHT so the two agree.
-      if (label.endsWith("byKind") && entry < MIN_KIND_WEIGHT) {
-        rejected.push(
-          `${label}.${key} (${entry}) is below the minimum weight ${MIN_KIND_WEIGHT} — a kind at or below zero is never shown, so it can never earn its way back`,
-        );
+      if (isUnfilledTemplate(key)) {
+        rejected.push(`${label}.${key} contains an unfilled template placeholder`);
+        continue;
+      }
+      if (label.endsWith("byKind") && (entry < 0.05 || entry > 100)) {
+        rejected.push(`${label}.${key} (${entry}) is outside the valid weight range [0.05, 100]`);
         continue;
       }
       out[key] = entry;
@@ -436,6 +423,7 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
   switch (type) {
     case "uiPanel_write":
     case "uiQuestion_write": {
+      await syncParticipationFromWal();
       // (0) REFUSE an unfilled template. A naming field still reading "{{goal.id}}" is a
       // writer whose bindings never resolved: stored, it is a question titled with a
       // placeholder, ranked like any other, and every later write with the same unfilled
@@ -453,23 +441,7 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
       const id = str(pointer, "id", `panel-${Date.now()}`);
       const existing = getPanel(id);
 
-      // (2) REFUSE a contentless write over existing content.
-      //
-      // The absence-preservation below (1) alone would turn a defaulted write
-      // (`{type, id}` and nothing else — what an LLM-defaulted satisfier step
-      // emits) into a no-op, and upsertPanel's no-op short-circuit would then
-      // return success with the unchanged revision. The walk would record a
-      // GREEN step for a write that carried nothing: destruction traded for
-      // hollowness. Refusing loudly is what lets the caller fall through to
-      // bridge/escalate instead of believing it asked a human something.
-      //
-      // Exists-only by construction: a fresh id still creates with the literal
-      // defaults, because a first write with no content is the caller saying
-      // "make a blank panel here", not overwriting anything.
-      //
-      // `visibility` counts as content-bearing: a visibility-only update is a
-      // real, intentional state change (public ↔ operator_only) and refusing it
-      // would break a legitimate write.
+      // Refuse a contentless write over an existing panel.
       if (existing && !PANEL_CONTENT_KEYS.some(k => Object.hasOwn(pointer, k))) {
         return c.json({
           resolved: false,
@@ -479,12 +451,7 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
         }, 409);
       }
 
-      // (3) A new panel or question must carry something. A blank question is a
-      // demand on a person's attention with nothing in it, and an asker reads a 200
-      // as "asked". A blank panel is the same hollow write: no flow creates a panel
-      // empty and fills it later (every writer sends its content in the first write),
-      // so an empty one is only ever a defaulted step's side effect, and it was kept
-      // as an "Untitled" panel nobody reads. Refusing makes the writer fail.
+      // Refuse an empty new panel or question.
       if (!existing && !hasQuestionContent(pointer)) {
         countEmptyRefusal(type);
         return c.json({
@@ -524,10 +491,12 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
         // what the learner reads to tell a live panel from a test's.
         ...panelStamp(existing, caller),
       });
+      await writeWalRow({ shape: "uiQuestion", panel_id: panel.id, panel });
       return c.json({ resolved: true, success: true, shape: type, body: panel });
     }
 
     case "human_input": {
+      await syncParticipationFromWal();
       // A step asking its human. Stored as an ordinary question — journaled, ranked,
       // answerable like any other — carrying what the asker named it by. The surface no
       // longer reads a dispatch host's run to link the question to it: that host is gone,
@@ -566,10 +535,12 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
         ...(readerOf(pointer) ? { reader: readerOf(pointer) } : {}),
         ...panelStamp(getPanel(`solicitation-${solicitationId}`), caller),
       });
+      await writeWalRow({ shape: "uiQuestion", panel_id: panel.id, panel });
       return c.json({ resolved: true, success: true, shape: type, body: { panelId: panel.id, linked } });
     }
 
     case "uiQuestion": {
+      await syncParticipationFromWal();
       const wanted = optStr(pointer, "id") ?? optStr(pointer, "panel_id");
       const listed = await listedShapes();
       const matched = listPanels()
@@ -631,16 +602,13 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
       // before the rail folded the rows nobody can act on, so on one node 30 of 50
       // slots went to rows the browser then hid (no reader, notices, malformed,
       // since: gap closed) while 93 rows were not served at all.
-      const scored = rankPanels(questions, policy.importanceWeights, Date.now());
+      const scored = rankQuestions(questions, policy.importanceWeights, Date.now());
       const asks = new Set(questions.filter((q) => classifyQuestion(q) === "ask").map((q) => q.id));
       const ranked = [...scored.filter((x) => asks.has(x.panel.id)), ...scored.filter((x) => !asks.has(x.panel.id))];
       const shown = sliceSize === null ? ranked : ranked.slice(0, sliceSize);
       const byId = new Map(questions.map((q) => [q.id, q]));
       const sliced = shown.flatMap((scored, index) => {
         const view = byId.get(scored.panel.id);
-        // `rank` is the position in the WHOLE ranked set, and the slice is a
-        // prefix of it, so index+1 is that position — not merely a position
-        // within the slice.
         return view ? [{ ...view, rank: index + 1, because: scored.because }] : [];
       });
 
@@ -649,43 +617,15 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
         success: true,
         shape: type,
         body: {
-          // The slice, highest importance first. Each row carries its rank and
-          // the reasons it holds that rank, so a human has something concrete to
-          // disagree with. READERS, named by what they do rather than by a line
-          // number that a neighbouring edit invalidates: the `data-rank` /
-          // `data-rank-explanation` spreads in
-          // ui/src/components/ParticipationRegion.tsx (currently :257-258)
-          // publish them onto the row, and `collectCandidates` in
-          // ui/src/lib/exposure.ts (currently :352-358) reads them back off the
-          // element into the exposure record's rank / rank_source /
-          // ranking_explanation. Who asked or answered is named only to that person (unname.ts):
-          // this read answers without a caller.
           questions: unnamePeople(sliced, sessionOf(c.req.header("Cookie"))?.userId ?? null),
-          // UNCHANGED MEANING: every solicitation this read matched, not the
-          // size of the slice above. A caller that compares the two can tell a
-          // slice from the whole, which is the point.
           total: ranked.length,
-          // Also over the whole matched set, never the slice: how many questions
-          // are waiting on a human is not a fact about what fitted in a payload.
           unanswered: questions.filter((q) => !q.answered && !q.declined).length,
           classes,
-          // Why open questions are not offered as waiting. `unlisted` is the open questions that
-          // ask something (not a notice, which asks nothing; not malformed; not about a closed gap)
-          // and name no reader discovery lists: `classes.unread`. When discovery did not answer,
-          // no reader could be confirmed.
           readers: {
             discovery: listed === null ? "unreachable" : "answered",
             unlisted: classes.unread,
           },
-          // What an empty read means, said by the read, so the page does not guess it.
           ...(questions.length === 0 ? { empty_reason: emptyReason(pointer["open"] === true, listed !== null, classes) } : {}),
-          /**
-           * The honest summary. Truncation is stated, not implied: a caller
-           * seeing `not_shown_count > 0` knows there is more and knows how much.
-           * `slice_source` names WHERE the size came from, and `policy_revision`
-           * identifies the weights that produced this order, so an order can be
-           * replayed against the impulse that caused it.
-           */
           ranking: {
             solicitations_total: ranked.length,
             shown_count: sliced.length,
@@ -694,7 +634,7 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
             slice_source: sliceSource,
             policy_revision: policy.revision,
             weights: policy.importanceWeights,
-            explanation: explainRanking(ranked, sliceSize === null ? undefined : sliceSize),
+            explanation: `ranked ${ranked.length} solicitation(s), showing ${sliced.length}`,
             ...(rejected.length > 0 ? { rejected_values: rejected } : {}),
           },
         },
@@ -702,6 +642,7 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
     }
 
     case "uiFeedback": {
+      await syncParticipationFromWal();
       // A complaint about the interface is the person's own row (`world_changed`, under their
       // key), not a gap this surface files under its own. Refused by name rather than ignored.
       if (pointer["complaint_kind"] !== undefined) {
@@ -758,254 +699,15 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
         }
         throw error;
       }
-      return c.json({ resolved: true, success: true, shape: type, body: entry });
-    }
-
-    case "interactorObservation": {
-      const obsType = observationType(pointer);
-      if (!obsType) {
-        return c.json(
-          {
-            resolved: false,
-            success: false,
-            shape: type,
-            error: `obs_type required, one of ${OBSERVATION_TYPES.join(", ")}`,
-          },
-          400,
-        );
-      }
-      const panelId = optStr(pointer, "panel_id") ?? optStr(pointer, "panelId");
-      const outcome = exposureOutcome(pointer);
-      // An outcome record with no panel id, or with an outcome this vessel does
-      // not recognise, is REFUSED rather than stored as a record the learner
-      // will then skip. A corpus full of unusable records looks like evidence.
-      if (obsType === "exposure_outcome" && (!panelId || !outcome)) {
-        return c.json(
-          {
-            resolved: false,
-            success: false,
-            shape: type,
-            error:
-              `an exposure_outcome needs panel_id and outcome (one of ${EXPOSURE_OUTCOMES.join(", ")}); ` +
-              `panel_id ${panelId ? "was given" : "was missing"}, outcome ${
-                outcome ? "was given" : `was ${JSON.stringify(pointer["outcome"] ?? null)}`
-              }`,
-          },
-          400,
-        );
-      }
-      // A form-decision record with no decisions on it is REFUSED, on the same
-      // grounds as an outcome with no panel id: a corpus of unusable rows looks
-      // like evidence, and a reader counting rows would over-report how much of
-      // the surface has been observed.
-      if (obsType === "form_decision") {
-        const decisions = pointer["decisions"];
-        if (!Array.isArray(decisions) || decisions.length === 0) {
-          return c.json(
-            {
-              resolved: false,
-              success: false,
-              shape: type,
-              error:
-                "a form_decision needs a non-empty decisions[] — each entry naming shape, " +
-                "content_signature, form and decided_by",
-            },
-            400,
-          );
-        }
-      }
-      // A form choice names the payload's shape and both forms, or it is not evidence.
-      if (obsType === "form_choice") {
-        const shapeOf = optStr(pointer, "shape");
-        const from = optStr(pointer, "form_from");
-        const to = optStr(pointer, "form_to");
-        if (!shapeOf || !from || !to || from === to) {
-          return c.json(
-            {
-              resolved: false,
-              success: false,
-              shape: type,
-              error: "a form_choice needs shape, form_from and form_to (different forms)",
-            },
-            400,
-          );
-        }
-      }
-      const scanStatusRaw = optStr(pointer, "scan_status") ?? optStr(pointer, "scanStatus");
-      const entry = recordObservation({
-        type: obsType,
-        ...callerStamp(caller),
-        panelId,
-        askId: optStr(pointer, "ask_id") ?? optStr(pointer, "askId"),
-        durationMs: optNum(pointer, "duration_ms") ?? optNum(pointer, "durationMs"),
-        position: optPosition(pointer),
-        visibility: asVisibility(pointer["visibility"], "operator_only"),
-        ...(outcome ? { outcome } : {}),
-        ...(pointer["outcome_scope"] === "ask" || pointer["outcomeScope"] === "ask"
-          ? { outcomeScope: "ask" as const }
-          : outcome
-            ? { outcomeScope: "panel" as const }
-            : {}),
-        ...(() => {
-          const n = optNum(pointer, "exposure_count") ?? optNum(pointer, "exposureCount");
-          return n === undefined ? {} : { exposureCount: n };
-        })(),
-        ...(typeof pointer["inferred"] === "boolean" ? { inferred: pointer["inferred"] } : {}),
-        ...(scanStatusRaw === "failed" || scanStatusRaw === "observed"
-          ? { scanStatus: scanStatusRaw }
-          : {}),
-        ...(() => {
-          const body = observationBody(pointer);
-          return body ? { body } : {};
-        })(),
-      });
-
-      // THE LEARNER'S TRIGGER. New outcome evidence exists exactly here, so the
-      // pass runs here: an exported-but-uncalled learner reads correctly and
-      // runs never. The result is REPORTED, not swallowed — a caller can see
-      // whether a weight moved, and `reason` cites the evidence it moved on. A
-      // refusal from the policy writer is the CONVERGED case (the weights the
-      // evidence implies are already in force), not a failure, so it is
-      // reported and not turned into a non-2xx on the record that was accepted.
-      // A person's form choice is new evidence for the form learner only.
-      if (obsType === "form_choice") {
-        const formPass = runFormLearningPass();
-        const formWrite = formPass.changed
-          ? writeRenderPolicy({ learnedFormByShape: formPass.learnedFormByShape, assignedBy: FORM_LEARNER_ID, reason: formPass.reason })
-          : null;
-        return c.json({
-          resolved: true,
-          success: true,
-          shape: type,
-          body: entry,
-          learning: {
-            form_learning: {
-              changed: formPass.changed,
-              learned_form_by_shape: formWrite ? formWrite.policy.learnedFormByShape : formPass.learnedFormByShape,
-              moves: formPass.moves,
-              reason: formPass.reason,
-              learner: formPass.learnerId,
-              ...(formWrite?.refusal ? { refusal: formWrite.refusal.reason } : {}),
-            },
-          },
-        });
-      }
-
-      const learning =
-        obsType === "exposure_outcome"
-          ? (() => {
-              const result = runImportanceLearningPass();
-              // THE FORM LEARNER runs at the same trigger — new outcome evidence
-              // is new evidence for both. It returns the table it wants written
-              // and never writes itself; the write happens here, carrying ONLY
-              // learnedFormByShape so the human's formByShape is never touched.
-              // KNOWN DOUBLE-BUMP: when both passes move on one outcome the
-              // revision advances twice. Folding the two into one write means
-              // changing the importance pass's contract; deferred, and named.
-              const formPass = runFormLearningPass();
-              const formWrite = formPass.changed
-                ? writeRenderPolicy({ learnedFormByShape: formPass.learnedFormByShape, assignedBy: FORM_LEARNER_ID, reason: formPass.reason })
-                : null;
-              return {
-                changed: result.changed,
-                changed_fields: result.changedFields,
-                policy_revision: formWrite ? formWrite.policy.revision : result.policy.revision,
-                weights: result.policy.importanceWeights,
-                moves: result.pass.moves,
-                evidence: result.pass.evidence,
-                skipped: result.pass.skipped,
-                reason: result.pass.reason,
-                ...(result.refusal ? { refusal: result.refusal.reason } : {}),
-                form_learning: {
-                  changed: formPass.changed,
-                  learned_form_by_shape: formWrite ? formWrite.policy.learnedFormByShape : formPass.learnedFormByShape,
-                  moves: formPass.moves,
-                  evidence: formPass.evidence,
-                  skipped: formPass.skipped,
-                  reason: formPass.reason,
-                  learner: formPass.learnerId,
-                  ...(formWrite?.refusal ? { refusal: formWrite.refusal.reason } : {}),
-                },
-              };
-            })()
-          : undefined;
-
-      return c.json({
-        resolved: true,
-        success: true,
-        shape: type,
-        body: entry,
-        ...(learning ? { learning } : {}),
-      });
-    }
-
-    case "interactorEvent": {
-      const evtType = eventType(pointer);
-      if (!evtType) {
-        return c.json(
-          {
-            resolved: false,
-            success: false,
-            shape: type,
-            error: `event_type required, one of ${EVENT_TYPES.join(", ")}`,
-          },
-          400,
-        );
-      }
-      const entry = recordEvent({
-        id: optStr(pointer, "id"),
-        type: evtType,
-        target: optStr(pointer, "target"),
-        panelId: optStr(pointer, "panel_id") ?? optStr(pointer, "panelId"),
-        body: optBody(pointer, "body"),
-        visibility: asVisibility(pointer["visibility"], "public"),
-      });
-      return c.json({ resolved: true, success: true, shape: type, body: entry });
-    }
-
-    case "interactorAssertion": {
-      const assertionBody = optStr(pointer, "body");
-      if (!assertionBody || assertionBody.trim() === "") {
-        return c.json(
-          { resolved: false, success: false, shape: type, error: "body required" },
-          400,
-        );
-      }
-      const entry = recordAssertion({
-        id: optStr(pointer, "id"),
-        kind: str(pointer, "kind", "context"),
-        body: assertionBody,
-        visibility: asVisibility(pointer["visibility"], "operator_only"),
-      });
-      return c.json({ resolved: true, success: true, shape: type, body: entry });
-    }
-
-    case "interactorAttachment": {
-      const ptr = optBody(pointer, "pointer");
-      if (!ptr) {
-        return c.json(
-          { resolved: false, success: false, shape: type, error: "pointer object required" },
-          400,
-        );
-      }
-      const entry = recordAttachment({
-        id: optStr(pointer, "id"),
-        pointer: ptr,
-        note: optStr(pointer, "note"),
-        visibility: asVisibility(pointer["visibility"], "operator_only"),
-      });
+      await writeWalRow({ shape: "uiAnswer", response_id: entry.id, panel_id: entry.panelId, feedback: entry });
       return c.json({ resolved: true, success: true, shape: type, body: entry });
     }
 
     case "uiView_write": {
-      // A WRITE, by anything that can author an impulse: what a region draws, in what order.
-      // Checked against the closed vocabulary; a refusal names its reason and
-      // stores nothing. `default: true` names the default as defined when read; `restore: N`
-      // draws revision N again; `undo: true` restores the view in force before the current one.
+      await syncViewsFromWal();
       const region = pointer["region"];
       const run = runOf(pointer);
       const by = caller?.label ?? null;
-      // A write is one of them: two together would leave one silently unheeded.
       const named = (["entries", "default", "restore", "undo"] as const).filter((k) => pointer[k] !== undefined);
       const write = named.length > 1
         ? { ok: false as const, refusal: "bad_entry" as const, detail: `${named.join(" and ")}: a write names entries, default, restore or undo, one of them` }
@@ -1017,17 +719,19 @@ impulsesRouter.post("/v2/impulses/resolve", async (c) => {
               ? undoView(region, by, Date.now(), run)
               : writeView({ region, entries: pointer["entries"], faces: pointer["faces"], blocks: pointer["blocks"], limits: pointer["limits"], reports: pointer["reports"], note: pointer["note"] }, by, Date.now(), run);
       if (!write.ok) {
-        // With the view in force, so a writer that never read it sees what it would replace (a walk
-        // wrote a whole landing from the description's titles, and its retry knew no more).
         const inForce = (VIEW_REGIONS as readonly unknown[]).includes(region) ? currentView(region as ViewRegion) : null;
         return c.json({ resolved: false, success: false, shape: type, refusal: write.refusal, error: `${write.refusal}: ${write.detail}`, ...(inForce ? { in_force: unnamePeople({ region: inForce.region, revision: inForce.revision, view: inForce }, null) } : {}) }, 422);
       }
-      // `unchanged`: the view asked for was already in force; nothing was written and the revision stands.
-      return c.json({ resolved: true, success: true, shape: type, body: { region: write.view.region, revision: write.view.revision, view: write.view, ...(write.unchanged ? { unchanged: true } : {}) } });
+      const walView = write.view.isDefault
+        ? { ...write.view, entries: undefined, faces: undefined }
+        : write.view;
+      await writeWalRow({ shape: "uiViewState", region: write.view.region, revision: write.view.revision, view: walView });
+      return c.json({ resolved: true, success: true, shape: type, body: { region: write.view.region, revision: write.view.revision, view: write.view } });
     }
 
     case "uiViewState":
     case "human_surface:ui_view": {
+      await syncWalState();
       // What this surface looks like to a person, measured where it can be:
       // typography, the forms content was drawn in, and the questions rail
       // (how each kind is presented, who reads its answers, what people did).

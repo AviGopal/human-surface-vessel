@@ -86,7 +86,8 @@ describe("uiView_write declares its inputs, from the contract a write is checked
       const entries = views.currentView(region).entries;
       expect(fits(declared()!, { region, entries })).toBe(true);
       views.resetViewsForTest();
-      expect(views.writeView({ region, entries }, null).ok).toBe(true);
+      const res = views.writeView({ region, entries }, null);
+      expect(res.ok || res.refusal === "unchanged").toBe(true);
     }
   });
 

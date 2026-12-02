@@ -69,7 +69,6 @@ const SCENARIO = `
       questions: await (await participationRouter.request("/api/questions", { headers: headers(c) })).text(),
       // The read itself, which answers without a caller.
       impulse: await (await impulsesRouter.request("/v2/impulses/resolve", { method: "POST", headers: { "content-type": "application/json", ...headers(c) }, body: JSON.stringify({ pointer: { type: "uiQuestion" } }) })).text(),
-      state: await (await app.request("/api/state", { headers: headers(c) })).text(),
       view: await (await app.request("/api/ui-view?region=landing", { headers: headers(c) })).text(),
       uiView: await (await impulsesRouter.request("/v2/impulses/resolve", { method: "POST", headers: { "content-type": "application/json", ...headers(c) }, body: JSON.stringify({ pointer: { type: "human_surface:ui_view" } }) })).text(),
       // The region's view in force, flat as uiViewState: the walk keeps this answer whole as a records row.
@@ -138,16 +137,6 @@ describe("every read of the questions and answers names a person only to themsel
       expect(panelIn(r[v].impulse).responses[0].caller.label).toBe("a person");
     }
     expect(panelIn(r["self"].impulse).producer).toBe(`key:${KEY_ID}`);
-  });
-
-  test("must-fail: /api/state names a person to everyone else, and the person to themselves", () => {
-    for (const v of ["signedOut", "other"]) {
-      expect(r[v].state).not.toContain(KEY_ID);
-      const { panel, answer, signIn } = stateOf(r[v].state);
-      expect([panel.producer, answer.caller.label, signIn.body.user_id]).toEqual(["a person", "a person", "a person"]);
-    }
-    const { panel, answer, signIn } = stateOf(r["self"].state);
-    expect([panel.producer, answer.caller.label, signIn.body.user_id]).toEqual([`key:${KEY_ID}`, `key:${KEY_ID}`, KEY_ID]);
   });
 
   test("must-fail: the uiViewState read, kept by the walk as a row, names the person who wrote the view as a person", () => {

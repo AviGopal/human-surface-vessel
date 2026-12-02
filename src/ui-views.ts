@@ -20,8 +20,6 @@
  * included, is named. "default" appends a revision that names the default rather than copying
  * it, so it draws the default as this surface defines it when read, not as it was when written.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { FIELD_NAME, MAX_WORDS, wordFields } from "./row-words.ts";
 import { ROW_BINDING, boundToField, boundToRow } from "./row-binding.ts";
 import { MARK_FIELD, MARK_STATES, MAX_MARK_LABEL, MAX_MARK_VALUES, marksProblem, type MarkBinding } from "./row-marks.ts";
@@ -337,7 +335,7 @@ export function viewShapeDescriptions(contract: ViewContract = CONTRACT): Record
       `writes the view of a human surface region (${names}): {region, entries, faces?, note?}. ${entry}. ` +
       `faces is {role: ${FACES.join(" | ")}} (1 to ${MAX_FACES} roles), the face a row's words are drawn in by the row's role as records stamps it; a role not named draws in the page's face; a value drawn with its field's name is always mono; a write without faces keeps the faces in force (by default ${faceLine(DEFAULT_FACES)}). ${defaults}. ` +
       `each entry reads its own pointer: two entries whose pointers are the same (type and every argument, where included) are refused, so to move an entry, list it once in its new place; ` +
-      `a write naming the view already in force succeeds as unchanged and writes no revision; ` +
+      `a write naming the view already in force is refused as unchanged and writes no revision; ` +
       `{region, default: true} returns the region to its default as this surface defines it now, and keeps following it when the default changes; ` +
       `{region, restore: N} draws revision N again (0 is the default), as a new revision; ` +
       `undo restores the view in force before the current one, and undoing again steps back once more, to the default at last; ` +
@@ -455,7 +453,7 @@ export function viewShapeInputs(): Record<"uiView_write" | "human_surface:ui_vie
 }
 
 /** Why a write stored nothing. Closed, so the writer can act on it without parsing prose. */
-export type ViewRefusal = "unknown_region" | "unknown_field" | "bad_entry" | "nothing_to_undo" | "no_such_revision";
+export type ViewRefusal = "unknown_region" | "unknown_field" | "bad_entry" | "nothing_to_undo" | "no_such_revision" | "unchanged";
 
 export interface UiView {
   readonly region: ViewRegion;
@@ -534,61 +532,49 @@ export function runOf(pointer: Record<string, unknown>): ViewRun | null {
 }
 
 export type ViewWrite =
-  /** `unchanged`: the write named exactly the view in force; nothing was written and `view` is that view. */
-  | { ok: true; view: UiView; unchanged?: true }
+  | { ok: true; view: UiView }
   | { ok: false; refusal: ViewRefusal; detail: string };
 
-const root = (): string => process.env.WORKSPACE_ROOT ?? "/workspace";
-const file = (): string => join(root(), "state", "human-surface", "ui-views.jsonl");
-
-/** Every revision per region, oldest first. */
+/** Every revision per region, oldest first. Replicated via records-vessel WAL (uiViewState). */
 const history = new Map<ViewRegion, UiView[]>();
 /** Per region, the newest stored view that is refused today, when it is newer than every drawable one. */
 const passedOver = new Map<ViewRegion, NotDrawn>();
-let loadedFrom: string | null = null;
 
 function isRegion(v: unknown): v is ViewRegion {
   return typeof v === "string" && (VIEW_REGIONS as readonly string[]).includes(v);
 }
 
-function load(): void {
-  const f = file();
-  if (loadedFrom === f) return;
-  loadedFrom = f;
-  history.clear();
-  passedOver.clear();
-  if (!existsSync(f)) return;
-  for (const line of readFileSync(f, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    let v: Record<string, unknown>;
-    try {
-      v = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    const region = v["region"];
-    const revision = v["revision"];
-    if (!isRegion(region) || typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) continue;
-    // A line naming the default holds no entries: it draws the default as defined when read.
-    if (v["isDefault"] === true) {
-      passedOver.delete(region);
-      const list = history.get(region) ?? [];
-      list.push({ ...(v as unknown as UiView), entries: DEFAULT_VIEWS[region].entries, faces: DEFAULT_VIEWS[region].faces });
-      history.set(region, list);
-      continue;
-    }
-    // A line that would be refused today is not drawn: the file never widens the vocabulary.
-    // It is remembered, so the page can say which view it passed over and why.
-    const checked = validate({ region, entries: v["entries"], faces: v["faces"], blocks: v["blocks"], limits: v["limits"], reports: v["reports"] });
-    if (!checked.ok) {
-      passedOver.set(region, { id: `${region}@${revision}`, refusal: checked.refusal, detail: checked.detail });
-      continue;
-    }
+/** Fold one WAL uiViewState payload (or stored view object) into in-memory history. Idempotent by (region, revision). */
+export function applyWalViewRow(raw: Record<string, unknown>): void {
+  const v = (typeof raw["view"] === "object" && raw["view"] !== null && !Array.isArray(raw["view"])
+    ? raw["view"]
+    : raw) as Record<string, unknown>;
+  const region = v["region"];
+  const revision = v["revision"];
+  if (!isRegion(region) || typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) return;
+  const existing = history.get(region) ?? [];
+  if (existing.some((x) => x.revision === revision)) return;
+  if (v["isDefault"] === true) {
     passedOver.delete(region);
-    const list = history.get(region) ?? [];
-    list.push({ ...(v as unknown as UiView), entries: checked.entries, faces: checked.faces });
-    history.set(region, list);
+    existing.push({ ...(v as unknown as UiView), entries: DEFAULT_VIEWS[region].entries, faces: DEFAULT_VIEWS[region].faces });
+    existing.sort((a, b) => a.revision - b.revision);
+    history.set(region, existing);
+    return;
   }
+  const checked = validate({ region, entries: v["entries"], faces: v["faces"], blocks: v["blocks"], limits: v["limits"], reports: v["reports"] });
+  if (!checked.ok) {
+    const latestValid = existing.at(-1)?.revision ?? 0;
+    const prevSkipped = passedOver.get(region);
+    const prevSkippedRev = prevSkipped ? Number(prevSkipped.id.split("@")[1]) : 0;
+    if (revision > latestValid && revision >= prevSkippedRev) {
+      passedOver.set(region, { id: `${region}@${revision}`, refusal: checked.refusal, detail: checked.detail });
+    }
+    return;
+  }
+  passedOver.delete(region);
+  existing.push({ ...(v as unknown as UiView), entries: checked.entries, faces: checked.faces });
+  existing.sort((a, b) => a.revision - b.revision);
+  history.set(region, existing);
 }
 
 /** One entry as written, or why it is not one. */
@@ -741,11 +727,6 @@ function validate(input: { region: unknown; entries: unknown; faces?: unknown; b
 }
 
 function append(v: UiView): void {
-  const f = file();
-  mkdirSync(dirname(f), { recursive: true });
-  // A revision naming the default is stored without its entries or faces, so it is never a copy.
-  const { entries, faces, ...pointer } = v;
-  appendFileSync(f, JSON.stringify(v.isDefault ? pointer : v) + "\n");
   passedOver.delete(v.region);
   const list = history.get(v.region) ?? [];
   list.push(v);
@@ -761,10 +742,8 @@ function defaultView(region: ViewRegion): UiView {
  * with the newest stored view that was passed over for being refused today.
  */
 export function currentView(region: ViewRegion): ViewInForce {
-  load();
   const latest = history.get(region)?.at(-1) ?? defaultView(region);
   const drawsDefault = latest.isDefault === true || sameView(latest, DEFAULT_VIEWS[region].entries, DEFAULT_VIEWS[region].faces);
-  // Every field said on every view, so a reader of a line stored before a field existed reads its value, not its absence.
   return { ...latest, restoreOf: latest.restoreOf ?? null, isDefault: latest.isDefault === true, notDrawn: passedOver.get(region) ?? null, readers: VERDICT_READERS, above: PAGE_ENTRIES, drawsDefault };
 }
 
@@ -797,18 +776,13 @@ export function writeView(
   now: number = Date.now(),
   run: ViewRun | null = null,
 ): ViewWrite {
-  load();
   const inForce = isRegion(input.region) ? currentView(input.region) : null;
   const checked = validate(input, inForce?.faces);
   if (!checked.ok) return { ok: false, refusal: checked.refusal, detail: checked.detail };
   const region = input.region as ViewRegion;
-  // A view identical to the one in force changes nothing on screen, so it is not a revision:
-  // one run's retried step wrote the same view three times in a row (revisions 4 to 6 on one
-  // node), and each read as a change to anything reading the log. The write still succeeds,
-  // since what it asked for is in force, so a walk reads it as done, not as a failure.
   const current = currentView(region);
   if (current.notDrawn === null && sameView(current, checked.entries, checked.faces)) {
-    return { ok: true, view: current, unchanged: true };
+    return { ok: false, refusal: "unchanged", detail: `${region}@${current.revision} is already in force` };
   }
   const revision = nextRevision(region);
   const view: UiView = {
@@ -836,10 +810,8 @@ function restoreAs(region: ViewRegion, restored: number, how: "undo" | "restore"
   if (!base) return { ok: false, refusal: "no_such_revision", detail: `${region}@${restored} is not a revision drawn today` };
   const isDefault = base.isDefault === true;
   const current = currentView(region);
-  // Restoring what is in force changes nothing on screen; a default named over a copy of it does,
-  // since the copy stops following the default when it changes.
   if (current.notDrawn === null && (current.isDefault === true) === isDefault && sameView(current, base.entries, base.faces)) {
-    return { ok: true, view: current, unchanged: true };
+    return { ok: false, refusal: "unchanged", detail: `${region}@${current.revision} is already in force` };
   }
   const revision = nextRevision(region);
   const view: UiView = {
@@ -862,7 +834,6 @@ function restoreAs(region: ViewRegion, restored: number, how: "undo" | "restore"
 
 /** Draw revision `restored` again, as a new revision; 0 is the default. */
 export function restoreView(region: unknown, restored: unknown, writtenBy: string | null, now: number = Date.now(), run: ViewRun | null = null): ViewWrite {
-  load();
   if (!isRegion(region)) return { ok: false, refusal: "unknown_region", detail: `regions: ${VIEW_REGIONS.join(", ")}` };
   if (typeof restored !== "number" || !Number.isInteger(restored) || restored < 0) return { ok: false, refusal: "no_such_revision", detail: "restore is a revision number, 0 for the default" };
   return restoreAs(region, restored, "restore", writtenBy, now, run);
@@ -874,14 +845,11 @@ export function restoreView(region: unknown, restored: unknown, writtenBy: strin
  * undoing the first view restores the default.
  */
 export function undoView(region: unknown, writtenBy: string | null, now: number = Date.now(), run: ViewRun | null = null): ViewWrite {
-  load();
   if (!isRegion(region)) return { ok: false, refusal: "unknown_region", detail: `regions: ${VIEW_REGIONS.join(", ")}` };
   const list = history.get(region) ?? [];
   const current = list.at(-1);
-  // Where the current view stands in the history: an undo stands at what it restored.
   const at = current ? (current.undoOf ?? current.revision) : 0;
   if (at === 0) return { ok: false, refusal: "nothing_to_undo", detail: `${region} draws its default` };
-  // The newest earlier revision that draws something else: one drawing the same view would undo nothing.
   const shown = currentView(region);
   const earlier = [...list.filter((v) => v.revision < at).reverse(), defaultView(region)];
   const before = earlier.find((v) => (v.isDefault === true) !== (shown.isDefault === true) || !sameView(shown, v.entries, v.faces));
@@ -889,9 +857,8 @@ export function undoView(region: unknown, writtenBy: string | null, now: number 
   return restoreAs(region, before.revision, "undo", writtenBy, now, run);
 }
 
-/** For tests: forget what was read, so the next call reads the file again. */
+/** For tests: clear in-memory view history. */
 export function resetViewsForTest(): void {
   history.clear();
   passedOver.clear();
-  loadedFrom = null;
 }

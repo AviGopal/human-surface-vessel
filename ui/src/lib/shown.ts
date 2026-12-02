@@ -9,7 +9,78 @@
  * neither, so what was shown is its own field, `shown`. It is not an ask either: records takes as
  * asks only the shapes an owner's schema declares.
  */
-import { MIN_VISIBLE_FRACTION, SOLICITATION_ATTR, clipChain, visibleFraction, type PresentationConditions, type Rect } from "./exposure";
+export interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface PresentationConditions {
+  readonly rendererBundle: string | null;
+  readonly viewport: { readonly width: number; readonly height: number } | null;
+  readonly presentationVariant: string | null;
+}
+
+export const MIN_VISIBLE_FRACTION = 0.5;
+export const SOLICITATION_ATTR = "data-solicitation-id";
+
+function area(r: Rect): number {
+  return Math.max(0, r.width) * Math.max(0, r.height);
+}
+
+function intersect(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+export function visibleFraction(rect: Rect, clips: readonly Rect[]): number {
+  const own = area(rect);
+  if (own <= 0) return 0;
+  let current = rect;
+  for (const clip of clips) {
+    current = intersect(current, clip);
+    if (area(current) <= 0) return 0;
+  }
+  return area(current) / own;
+}
+
+export function clipChain(element: HTMLElement): Rect[] {
+  const clips: Rect[] = [];
+  let parent = element.parentElement;
+  while (parent) {
+    const style = getComputedStyle(parent);
+    if (/(auto|scroll|hidden|clip)/.test(style.overflowX + " " + style.overflowY)) {
+      const box = parent.getBoundingClientRect();
+      clips.push({ x: box.x + parent.clientLeft, y: box.y + parent.clientTop, width: parent.clientWidth, height: parent.clientHeight });
+    }
+    parent = parent.parentElement;
+  }
+  return clips;
+}
+
+function readRendererBundle(doc: Document): string | null {
+  const scripts = Array.from(doc.querySelectorAll<HTMLScriptElement>("script[src]"));
+  const mod = scripts.find((s) => s.type === "module") ?? scripts[0];
+  if (!mod?.src) return null;
+  try {
+    return new URL(mod.src, doc.baseURI).pathname.split("/").pop() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function readConditions(win: Window): PresentationConditions {
+  const variant = win.document.documentElement.dataset["presentation"];
+  return {
+    rendererBundle: readRendererBundle(win.document),
+    viewport: win.innerWidth > 0 && win.innerHeight > 0 ? { width: win.innerWidth, height: win.innerHeight } : null,
+    presentationVariant: variant && variant.length > 0 ? variant : null,
+  };
+}
 
 /**
  * Every row the page draws that a person can act on, each naming its id: a records row (Reports.tsx Rows, data-row)

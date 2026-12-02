@@ -112,10 +112,10 @@ describe("the page's discovery path: every lookup under the person's own key, no
     calls.length = 0;
     const res = await post("/api/discovery/resolve", { pointer: OUTCOME }, cookie);
     expect(res.status).toBe(200);
-    const sent = toDiscovery();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.auth).toBe(`ApiKey ${PERSON_KEY}`);
-    expect(sent[0]!.body).toEqual({ pointer: OUTCOME });
+    const writes = toDiscovery().filter((c) => ((c.body["pointer"] as Record<string, unknown> | undefined)?.["type"]) === "record_write");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.auth).toBe(`ApiKey ${PERSON_KEY}`);
+    expect(writes[0]!.body).toEqual({ pointer: { ...OUTCOME, row: { ...OUTCOME.row, vessel_id: "human-surface-vessel" } } });
   });
 
   test("must-fail: a mutating primitive not named `_write` is refused signed out, and signed in it is not sent at all", async () => {

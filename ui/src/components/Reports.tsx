@@ -21,7 +21,7 @@
  * An entry's `thread` is read again under each row it draws, bound to that row's id, and drawn
  * as its own entry: a person's ask shows the rows citing it. One level; the rows are its read's.
  */
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { threadsOf, writeLandVerdict, writeOutcome, type ReportAnswer, type ReportPointer, type VerdictReader, type ViewEntry } from "../api/client";
 import { useRenderPolicy, useReport } from "../api/queries";
@@ -39,7 +39,6 @@ import { Prose } from "./Prose";
 import { QUESTION_CONTENT_SHAPE, QuestionView } from "./QuestionView";
 import { planFor } from "./Rendered";
 import { fromPanel } from "../lib/content";
-import { reportExposureTick } from "../lib/exposure-reporter";
 import { Diff, relative } from "./ContentRender";
 import { diffSize, heuristicForm, parseDiff } from "../lib/ledger";
 
@@ -677,11 +676,6 @@ function Questions({ rows, open, onOpen, lead = false, inline = true }: { rows: 
   const policy = useRenderPolicy({ enabled: false, intervalMs: 0 }).data;
   const listRef = useRef<HTMLUListElement | null>(null);
   const ids = rows.map((row) => (typeof row === "object" && row !== null && typeof (row as Record<string, unknown>)["id"] === "string" ? ((row as Record<string, unknown>)["id"] as string) : null));
-  const drawn = ids.join("\n");
-  useEffect(() => {
-    if (listRef.current && rows.length > 0) reportExposureTick(listRef.current, rows.length);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawn]);
   const elsewhere = lead && open !== null && !ids.includes(open);
   return (
     <>

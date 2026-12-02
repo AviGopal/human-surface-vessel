@@ -51,9 +51,9 @@ describe("human_input", () => {
     expect(typeof panel?.run?.deadlineAt).toBe("number");
   });
 
-  test("must-fail: storing a question reads nothing from any other vessel", async () => {
+  test("must-fail: storing a question only talks to discovery /resolve for WAL sync, never goal-host", async () => {
     await ask({ solicitation_id: "s-2", dispatch_id: "d-any", question_markdown: brief });
-    expect(outbound).toEqual([]);
+    expect(outbound.every((u) => u.endsWith("/resolve"))).toBe(true);
   });
 
   test("the shaped-brief contract: brief and deadline_at are carried as given", async () => {

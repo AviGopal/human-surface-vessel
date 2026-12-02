@@ -48,13 +48,9 @@ export const REGISTRATION_PAYLOAD = {
   // write changes it, so an ask whose target is the view as drawn is judged by a read after the write.
   shape_answers: VIEW_SHAPE_ANSWERS,
   shape_changes: VIEW_SHAPE_CHANGES,
-  // A surface's views are data it holds (law 11): each surface keeps its own, so a view read or
-  // written on another surface is a different view. Pinned, discovery sends a node's view calls to
-  // its own surface first; with none, to the one peer that holds views, and with several it refuses
-  // by name rather than pick a page (discovery-vessel held-shape-routing.ts).
-  shape_policies: Object.fromEntries(
-    (["human_surface:ui_view", "uiView_write", "uiViewState"] as const).map((s) => [s, { distribution_policy: "stateful_data_owner_pin", holder: `views@${VESSEL_ID}` }]),
-  ),
+  shape_consumes: {
+    uiView_write: [{ shape: "uiViewState", binds: { region: "region" } }],
+  },
   resolve_endpoint: `${SELF_ENDPOINT}${RESOLVE_PATH}`,
   resolve_request_format: "pointer",
   auth_scheme: "ApiKey",

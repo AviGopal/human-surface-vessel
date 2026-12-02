@@ -20,7 +20,6 @@ import { CUT_KEY, planContent, type RenderPlan } from "../lib/ledger";
 import { formatChars } from "../lib/time";
 import { useLiveControls } from "../state/liveControls";
 import { ContentRender, CopyButton } from "./ContentRender";
-import { FormDecisionRecorder } from "./FormDecisionRecorder";
 
 export type Density = "row" | "inline" | "full";
 
@@ -120,26 +119,19 @@ export function planFor(
 export function Rendered({
   content,
   density = "full",
-  region,
   header = true,
   extraHeader,
-  dispatchId,
 }: {
   content: Content;
   density?: Density;
-  /** Form-decision region label; omit only for content that is not an impulse reading. */
   region?: string;
-  /** Draw the header strip. Off for content whose caller already names it. */
   header?: boolean;
-  /** Caller-specific facts that belong in the header (e.g. a step's producer). */
   extraHeader?: ReactNode;
-  /** The run this content belongs to, when the caller knows it: recorded with the form decision. */
   dispatchId?: string;
 }): ReactNode {
   const { paused, intervalMs } = useLiveControls();
   const policy = useRenderPolicy({ enabled: !paused, intervalMs }).data;
   const text = contentText(content);
-  const truncated = content.state === "truncated";
   const plan = planFor(content, policy);
 
   if (density === "row") {
@@ -180,16 +172,6 @@ export function Rendered({
           {plan.form === "page" ? <PageCompleteness content={content} /> : null}
         </div>
       )}
-      {region ? (
-        <FormDecisionRecorder
-          shape={content.shape}
-          plan={plan}
-          truncated={truncated}
-          policyRevision={policy?.revision ?? null}
-          region={region}
-          {...(dispatchId ? { dispatchId } : {})}
-        />
-      ) : null}
     </div>
   );
 }

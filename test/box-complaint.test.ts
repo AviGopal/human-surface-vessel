@@ -125,12 +125,10 @@ describe("the box files a complaint", () => {
     expect(calls.some((c) => c.body["type"] === "solicitationResponse_write" || c.url.includes("/api/participation"))).toBe(false);
   });
 
-  test("must-fail: on the questions page, the complaint is about the open question, and the act is reported", async () => {
+  test("must-fail: on the questions page, the complaint is about the open question", async () => {
     const el = await mount(topBar({ complaintRegion: "solicitation-s-9" }));
     await type(el, "hard to see: the options run together");
     expect(filed()[0]).toEqual({ shape: "world_changed", what: "hard to see: the options run together (about question solicitation-s-9)", input_refs: [] });
-    const act = calls.find((c) => c.url.includes("/api/observations") && c.body["outcome"] === "complained");
-    expect(act?.body).toMatchObject({ obs_type: "exposure_outcome", panel_id: "solicitation-s-9" });
   });
 
   test("anything else is not a complaint", async () => {

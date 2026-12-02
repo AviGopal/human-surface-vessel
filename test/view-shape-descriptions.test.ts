@@ -22,7 +22,7 @@ describe("view shape descriptions come from the view contract", () => {
     expect(d).toContain("{region, entries, faces?, note?}");
     for (const face of views.FACES) expect(d).toContain(face);
     expect(d).toContain("in list order");
-    expect(d).toContain("succeeds as unchanged");
+    expect(d).toContain("refused as unchanged");
     expect(d).not.toContain("block");
   });
 
