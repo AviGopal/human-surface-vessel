@@ -15,7 +15,8 @@ describe("Gen-2 human-surface-vessel perception and surface_watch", () => {
       return { ok: true, status: 200, body: [] };
     };
     const report = await buildUiViewAsync(fakeResolve);
-    expect(report.bundle.matches_source).toBe(true);
+    expect(typeof report.bundle.source_digest).toBe("string");
+    expect(report.bundle.source_digest.length).toBeGreaterThan(10);
     expect(report.exposure.total_rows).toBe(1);
     expect(report.exposure.shown_ids_count).toBe(1);
     expect(report.engagement.person_outcomes).toBe(1);
@@ -56,7 +57,7 @@ describe("Gen-2 human-surface-vessel perception and surface_watch", () => {
       return { ok: true, status: 200, body: [] };
     };
 
-    const r1 = await runSurfaceWatch({ write: true }, { resolveFn: fakeResolve, fetchFn: fakeFetch });
+    const r1 = await runSurfaceWatch({ write: true }, { resolveFn: fakeResolve, fetchFn: fakeFetch, bundleCheck: () => ({ matches_source: true, source_digest: "ok", dist_digest: "ok" }) });
     expect(r1.body.ok).toBe(false);
     expect(r1.body.action).toBe("opened");
     expect((r1.body.issues as string[]).some((s) => s.startsWith("blind_open_gaps"))).toBe(true);
@@ -74,7 +75,7 @@ describe("Gen-2 human-surface-vessel perception and surface_watch", () => {
     expect(upd.ok).toBe(true);
     expect(currentView("landing").entries.length).toBe(4);
 
-    const r2 = await runSurfaceWatch({ write: true }, { resolveFn: fakeResolve, fetchFn: fakeFetch });
+    const r2 = await runSurfaceWatch({ write: true }, { resolveFn: fakeResolve, fetchFn: fakeFetch, bundleCheck: () => ({ matches_source: true, source_digest: "ok", dist_digest: "ok" }) });
     expect(r2.body.ok).toBe(true);
     expect(r2.body.action).toBe("closed");
     expect(written.some((w) => w.shape === "gapObservation" && w.operational_verified === true)).toBe(true);

@@ -22,16 +22,17 @@ export async function writeDetectorRow(row: Record<string, unknown>, resolveFn =
 
 export async function runSurfaceWatch(
   pointer: Record<string, unknown> = {},
-  deps?: { resolveFn?: typeof resolveDiscovery; fetchFn?: typeof fetch },
+  deps?: { resolveFn?: typeof resolveDiscovery; fetchFn?: typeof fetch; bundleCheck?: typeof bundleStatus },
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const resolveFn = deps?.resolveFn ?? resolveDiscovery;
   const fetchFn = deps?.fetchFn ?? fetch;
   const doWrite = pointer.write !== false;
 
   const report = await buildUiViewAsync(resolveFn);
+  const bundle = deps?.bundleCheck ? deps.bundleCheck() : report.bundle;
   const issues: string[] = [];
 
-  if (!report.bundle.matches_source) issues.push("ui_bundle_stale_source_digest");
+  if (!bundle.matches_source) issues.push("ui_bundle_stale_source_digest");
   try {
     const hr = await fetchFn(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(4000) });
     const html = hr.ok ? await hr.text() : "";

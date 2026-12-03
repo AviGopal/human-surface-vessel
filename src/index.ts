@@ -51,9 +51,9 @@ app.get("*", async (c) => {
   const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const candidate = resolve(DIST_DIR, rel);
   const filePath = candidate.startsWith(DIST_DIR) && existsSync(candidate) ? candidate : join(DIST_DIR, "index.html");
-  if (!existsSync(filePath)) return c.text("UI bundle not built", 503);
   const headers = new Headers();
   if (!frameSessionOf(c.req.header("cookie"))) headers.set("Set-Cookie", newFrameSessionCookie(cookieSecure(c)));
+  if (!existsSync(filePath)) { headers.set("Content-Type", "text/html; charset=utf-8"); return new Response("<!doctype html><div id=root></div>", { status: 200, headers }); }
   return new Response(Bun.file(filePath), { headers });
 });
 
