@@ -51,12 +51,11 @@ export async function runSurfaceWatch(
   if (landing?.not_drawn) issues.push(`view_not_drawn:${landing.not_drawn.refusal}`);
   for (const er of report.entry_reads) if (!er.ok) issues.push(`broken_entry_read:${er.shape}`);
 
-  const [openGapsRes, boundRes, tplRes, allGapsRes, selRes] = await Promise.all([
+  const [openGapsRes, boundRes, tplRes, allGapsRes] = await Promise.all([
     resolveFn({ type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }),
     resolveFn({ type: "record_read", shape: "boundShape", latest_by: "shape_name" }),
     resolveFn({ type: "record_read", shape: "activity_template" }),
     resolveFn({ type: "record_read", shape: "gap", stored: true }),
-    resolveFn({ type: "record_read", shape: "selection", where: { a: "call/uiView_write" } }),
   ]);
 
   const openGaps = unwrapRows(openGapsRes.body).filter((g) => g.gap_id !== SURFACE_GAP_ID);
@@ -71,24 +70,30 @@ export async function runSurfaceWatch(
   if (boundRows.length > 0 && !drawnShapes.has("boundShape")) issues.push(`unrepresented_shape:boundShape(${boundRows.length})`);
   if (learnedTemplates.length > 0 && !drawnShapes.has("activity_template")) issues.push(`unrepresented_shape:activity_template(${learnedTemplates.length})`);
 
-  const prevGap = unwrapRows(allGapsRes.body)
+  const surfGaps = unwrapRows(allGapsRes.body)
     .filter((g) => g.gap_id === SURFACE_GAP_ID)
-    .sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0))
-    .at(-1);
+    .sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0));
+  const prevGap = surfGaps.at(-1);
+  const lastClosedSeq = Number(surfGaps.filter((g) => g.status === "closed").at(-1)?.seq ?? 0);
+  const firstOpenSeq = Number(surfGaps.find((g) => g.status === "open" && Number(g.seq ?? 0) > lastClosedSeq)?.seq ?? prevGap?.seq ?? 0);
+  const issueSig = (xs: unknown): string => Array.isArray(xs) ? xs.map((x) => String(x).replace(/\(\d+\)|_\d+_/g, "")).join("|") : "";
 
   let action = "unchanged";
-  if (issues.length > 0 && doWrite && prevGap?.status !== "open") {
+  if (issues.length > 0 && doWrite && (prevGap?.status !== "open" || issueSig(prevGap.issues) !== issueSig(issues))) {
     const ok = await writeDetectorRow({
       shape: "gap", gap_id: SURFACE_GAP_ID, status: "open", walkable: true,
       category: "surface_perception", severity: "medium",
       goal_vector: { uiViewState: 1 },
       issues,
-      summary: `Human surface landing view has perceptual blind spots (${issues.join(", ")}). Call human_surface:ui_view to inspect current entries, then call uiView_write with region "landing" and entries covering uiQuestion (open: true), open gaps (record_read shape "gap" latest_by "gap_id" where {status:"open"} WITHOUT has:"claim", words ["claim","summary","signature"]), world_changed, boundShape (record_read shape "boundShape" latest_by "shape_name", words ["shape_name","target","answer_shape"], folded: true), activity_template (record_read shape "activity_template", folded: true), answer, and outcome.`,
+      summary: `Human surface landing view has perceptual blind spots (${issues.join(", ")}). Call human_surface:ui_view to inspect current entries, then call uiView_write with region "landing" and entries covering uiQuestion (open: true), open gaps (record_read shape "gap" latest_by "gap_id" where {status:"open"} WITHOUT has:"claim", words ["claim","summary","signature"]; note latest_by must be a string field name like "gap_id" or "shape_name", never an object), world_changed, boundShape (record_read shape "boundShape" latest_by "shape_name", words ["shape_name","target","answer_shape"], folded: true), activity_template (record_read shape "activity_template", folded: true), answer, and outcome.`,
     }, resolveFn);
-    if (ok) action = "opened";
+    if (ok) action = prevGap?.status === "open" ? "updated" : "opened";
   } else if (issues.length === 0 && doWrite && prevGap?.status === "open") {
+    const selRes = prevGap.id
+      ? await resolveFn({ type: "record_read", shape: "selection", where: { root: String(prevGap.id) } })
+      : await resolveFn({ type: "record_read", shape: "selection", where: { a: "call/uiView_write" } });
     const viewSel = unwrapRows(selRes.body)
-      .filter((s) => Number(s.seq ?? 0) > Number(prevGap.seq ?? 0))
+      .filter((s) => Number(s.seq ?? 0) > firstOpenSeq)
       .sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0))
       .at(-1);
     if (viewSel?.id) {

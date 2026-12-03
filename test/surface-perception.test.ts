@@ -81,3 +81,56 @@ describe("Gen-2 human-surface-vessel perception and surface_watch", () => {
     expect(written.some((w) => w.shape === "gapObservation" && w.operational_verified === true)).toBe(true);
   });
 });
+
+test("[MUST-FAIL] discovery registration does not auto-chain uiView_write from uiViewState", async () => {
+  const { REGISTRATION_PAYLOAD } = await import("../src/discovery-registration.ts");
+  expect(REGISTRATION_PAYLOAD.shape_consumes).toEqual({});
+});
+
+test("[MUST-FAIL] surface_watch updates open gap on changed issue signature and emits gapObservation for run/ephemeral root selection", async () => {
+  const written: Array<Record<string, unknown>> = [];
+  const fakeFetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u.endsWith("/")) return new Response("<html><script type=\"module\" src=\"/assets/app.js\"></script></html>", { status: 200, headers: { "content-security-policy": "default-src 'self'" } });
+    return new Response("console.log(1)", { status: 200 });
+  }) as unknown as typeof fetch;
+  const freshBundle = () => ({ matches_source: true, source_digest: "abc", dist_digest: "abc" });
+
+  clearViewsForTests();
+  applyViewWrite({ region: "landing", entries: [{ pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open", has: "claim" } }, form: "rows" }] }, "test");
+  // 1. Issue signature changed while open -> updates gap
+  const resUpd = await runSurfaceWatch({ write: true }, {
+    fetchFn: fakeFetch,
+    bundleCheck: freshBundle,
+    resolveFn: async (ptr) => {
+      if (ptr.type === "record_write") { written.push(ptr.row as Record<string, unknown>); return { ok: true, status: 200, body: { id: "w-1" } }; }
+      if (ptr.shape === "gap" && ptr.stored) return { ok: true, status: 200, body: [{ id: "g-old", seq: 100, gap_id: SURFACE_GAP_ID, status: "open", issues: ["ui_bundle_stale_source_digest"] }] };
+      if (ptr.shape === "gap") return { ok: true, status: 200, body: [{ id: "g-other", gap_id: "other", status: "open" }] };
+      if (ptr.shape === "boundShape") return { ok: true, status: 200, body: [{ shape_name: "b1" }] };
+      return { ok: true, status: 200, body: [] };
+    },
+  });
+  expect(resUpd.body.action).toBe("updated");
+  expect(written.some((r) => r.shape === "gap" && r.gap_id === SURFACE_GAP_ID && r.status === "open")).toBe(true);
+
+  applyViewWrite({ region: "landing", entries: [
+    { pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }, form: "rows" },
+    { pointer: { type: "record_read", shape: "boundShape", latest_by: "shape_name" }, form: "rows", folded: true },
+    { pointer: { type: "record_read", shape: "activity_template" }, form: "rows", folded: true },
+  ] }, "test");
+  // 2. Issues cleared -> resolves run/ephemeral selection by root and emits gapObservation + closed gap
+  written.length = 0;
+  const resClose = await runSurfaceWatch({ write: true }, {
+    fetchFn: fakeFetch,
+    bundleCheck: freshBundle,
+    resolveFn: async (ptr) => {
+      if (ptr.type === "record_write") { written.push(ptr.row as Record<string, unknown>); return { ok: true, status: 200, body: { id: "w-2" } }; }
+      if (ptr.shape === "gap" && ptr.stored) return { ok: true, status: 200, body: [{ id: "g-open", seq: 100, gap_id: SURFACE_GAP_ID, status: "open", issues: ["broken_entry_read:gap"] }] };
+      if (ptr.shape === "selection") return { ok: true, status: 200, body: [{ id: "sel-eph-1", seq: 150, a: "run/ephemeral", root: "g-open" }] };
+      return { ok: true, status: 200, body: [] };
+    },
+  });
+  expect(resClose.body.action).toBe("closed");
+  expect(written.some((r) => r.shape === "gapObservation" && r.verified_selection_ref === "sel-eph-1" && r.operational_verified === true)).toBe(true);
+  expect(written.some((r) => r.shape === "gap" && r.gap_id === SURFACE_GAP_ID && r.status === "closed")).toBe(true);
+});

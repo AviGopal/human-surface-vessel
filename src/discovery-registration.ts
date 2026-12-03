@@ -10,7 +10,7 @@ export const REGISTRATION_PAYLOAD = {
   shape_inputs: viewShapeInputs(),
   shape_answers: VIEW_SHAPE_ANSWERS,
   shape_changes: VIEW_SHAPE_CHANGES,
-  shape_consumes: { uiView_write: [{ shape: "uiViewState", binds: { region: "region" } }] },
+  shape_consumes: {},
   resolve_endpoint: `${SELF_ENDPOINT}${RESOLVE_PATH}`,
   resolve_request_format: "pointer",
   auth_scheme: "ApiKey",
@@ -23,14 +23,33 @@ let lastStatus: "never" | "ok" | "failed" = "never";
 let lastError: string | null = null;
 let lastAttemptAt: number | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
+let cleanedStale = false;
 
 const authHeaders = (): Record<string, string> => ({ "Content-Type": "application/json", ...(METABOB_API_KEY ? { Authorization: `ApiKey ${METABOB_API_KEY}` } : {}) });
+
+async function purgeStaleRegistrations(): Promise<void> {
+  if (cleanedStale) return;
+  cleanedStale = true;
+  try {
+    const r = await fetch(`${DISCOVERY_ENDPOINT}/vessels`, { headers: authHeaders(), signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return;
+    const raw = (await r.json()) as { vessels?: Array<{ vesselId?: string; name?: string }> } | Array<{ vesselId?: string; name?: string }>;
+    const list = Array.isArray(raw) ? raw : Array.isArray(raw?.vessels) ? raw.vessels : [];
+    for (const v of list) {
+      const id = String(v.vesselId ?? "");
+      if (!id || id === VESSEL_ID) continue;
+      if (v.name === VESSEL_NAME || id.startsWith(`${VESSEL_NAME}@`)) {
+        await fetch(`${DISCOVERY_ENDPOINT}/vessels/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders(), signal: AbortSignal.timeout(3000) }).catch(() => {});
+      }
+    }
+  } catch {}
+}
 
 export async function registerWithDiscovery(): Promise<void> {
   lastAttemptAt = Date.now();
   try {
     const res = await fetch(`${DISCOVERY_ENDPOINT}/register`, { method: "POST", headers: authHeaders(), body: JSON.stringify(REGISTRATION_PAYLOAD) });
-    if (res.ok) { lastStatus = "ok"; lastError = null; }
+    if (res.ok) { lastStatus = "ok"; lastError = null; void purgeStaleRegistrations(); }
     else { lastStatus = "failed"; lastError = `register returned ${res.status}`; }
   } catch (err) { lastStatus = "failed"; lastError = err instanceof Error ? err.message : String(err); }
 }
