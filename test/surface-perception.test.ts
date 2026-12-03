@@ -1,0 +1,82 @@
+import { describe, expect, test } from "bun:test";
+import { applyViewWrite, clearViewsForTests, currentView } from "../src/ui-views.ts";
+import { buildUiViewAsync } from "../src/ui-view.ts";
+import { runSurfaceWatch, SURFACE_GAP_ID } from "../src/surface-watch.ts";
+
+describe("Gen-2 human-surface-vessel perception and surface_watch", () => {
+  test("[MUST-FAIL] buildUiViewAsync measures WAL exposure, engagement, bundle parity, and live entry reads", async () => {
+    clearViewsForTests();
+    const fakeResolve = async (ptr: Record<string, unknown>) => {
+      if (ptr.shape === "exposure") return { ok: true, status: 200, body: [{ id: "e1", seq: 1, shown: [{ id: "r1", shape: "gap" }], viewport: { width: 1280, height: 800 }, at: "2026-12-03T00:00:00Z" }] };
+      if (ptr.shape === "outcome") return { ok: true, status: 200, body: [{ id: "o1", seq: 2, r: 1 }] };
+      if (ptr.shape === "uiAnswer") return { ok: true, status: 200, body: [{ id: "a1", seq: 3 }] };
+      if (ptr.shape === "person_wait") return { ok: true, status: 200, body: [] };
+      if (ptr.shape === "gap") return { ok: true, status: 200, body: [{ id: "g1", seq: 4, status: "open" }] };
+      return { ok: true, status: 200, body: [] };
+    };
+    const report = await buildUiViewAsync(fakeResolve);
+    expect(report.bundle.matches_source).toBe(true);
+    expect(report.exposure.total_rows).toBe(1);
+    expect(report.exposure.shown_ids_count).toBe(1);
+    expect(report.engagement.person_outcomes).toBe(1);
+    expect(report.engagement.ui_answers).toBe(1);
+    expect(report.entry_reads.find((e) => e.shape === "gap")?.count).toBe(1);
+  });
+
+  test("[MUST-FAIL] surface_watch opens perceptual gap on blind gap filter & missing boundShape/activity_template, then closes after uiView_write", async () => {
+    clearViewsForTests();
+    applyViewWrite({
+      region: "landing",
+      entries: [
+        { pointer: { type: "uiQuestion", open: true }, form: "questions", field: "questions", title: "Waiting" },
+        { pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" }, has: "claim" }, form: "rows", title: "Open problems" },
+      ],
+    }, "legacy");
+
+    const written: Array<Record<string, unknown>> = [];
+    let gapOpen = false;
+    const fakeFetch = (async (url: string) => {
+      if (url.endsWith("/")) return new Response('<script type="module" src="/assets/app.js"></script>', { status: 200, headers: { "Content-Security-Policy": "default-src 'self'" } });
+      return new Response("console.log(1);", { status: 200 });
+    }) as typeof fetch;
+
+    const fakeResolve = async (ptr: Record<string, unknown>) => {
+      if (ptr.type === "record_write") {
+        const row = ptr.row as Record<string, unknown>;
+        written.push(row);
+        if (row.shape === "gap" && row.gap_id === SURFACE_GAP_ID) gapOpen = row.status === "open";
+        return { ok: true, status: 200, body: { ...row, id: `w-${written.length}`, seq: 100 + written.length } };
+      }
+      if (ptr.shape === "gap" && ptr.has === "claim") return { ok: true, status: 200, body: [] };
+      if (ptr.shape === "gap" && ptr.stored === true) return { ok: true, status: 200, body: gapOpen ? [{ id: "sg-1", seq: 101, gap_id: SURFACE_GAP_ID, status: "open" }] : [] };
+      if (ptr.shape === "gap") return { ok: true, status: 200, body: [{ id: "g-real", seq: 50, gap_id: "h:1", status: "open" }] };
+      if (ptr.shape === "boundShape") return { ok: true, status: 200, body: [{ id: "b-1", seq: 60, shape_name: "hz_test" }] };
+      if (ptr.shape === "activity_template") return { ok: true, status: 200, body: [{ id: "t-1", seq: 70, sig: { in: ["gap"], out: ["boundShape"] } }] };
+      if (ptr.shape === "selection") return { ok: true, status: 200, body: [{ id: "sel-view-1", seq: 120, a: "call/uiView_write" }] };
+      return { ok: true, status: 200, body: [] };
+    };
+
+    const r1 = await runSurfaceWatch({ write: true }, { resolveFn: fakeResolve, fetchFn: fakeFetch });
+    expect(r1.body.ok).toBe(false);
+    expect(r1.body.action).toBe("opened");
+    expect((r1.body.issues as string[]).some((s) => s.startsWith("blind_open_gaps"))).toBe(true);
+    expect((r1.body.issues as string[]).some((s) => s.startsWith("unrepresented_shape:boundShape"))).toBe(true);
+
+    const upd = applyViewWrite({
+      region: "landing",
+      entries: [
+        { pointer: { type: "uiQuestion", open: true }, form: "questions", field: "questions", title: "Waiting" },
+        { pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }, form: "rows", words: ["claim", "summary", "signature"], title: "Open problems" },
+        { pointer: { type: "record_read", shape: "boundShape", latest_by: "shape_name" }, form: "rows", folded: true, title: "Bound shapes" },
+        { pointer: { type: "record_read", shape: "activity_template" }, form: "rows", folded: true, title: "Compiled habits" },
+      ],
+    }, "walk-vessel");
+    expect(upd.ok).toBe(true);
+    expect(currentView("landing").entries.length).toBe(4);
+
+    const r2 = await runSurfaceWatch({ write: true }, { resolveFn: fakeResolve, fetchFn: fakeFetch });
+    expect(r2.body.ok).toBe(true);
+    expect(r2.body.action).toBe("closed");
+    expect(written.some((w) => w.shape === "gapObservation" && w.operational_verified === true)).toBe(true);
+  });
+});

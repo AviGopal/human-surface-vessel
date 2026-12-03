@@ -1,205 +1,115 @@
-/**
- * The surface's self-report, in the shape the substrate's own legibility
- * detector already knows how to read.
- *
- * `ui_legibility_scan` (development-vessel) reads a panel's EFFECTIVE token
- * values and component counts and judges them against computable rules. It was
- * written against obsidian-vessel, but it takes its target endpoint as a pointer
- * parameter, so any surface that answers `obsidian:ui_view` can be audited by
- * it. This module is that answer for the human surface.
- *
- * The values below are the REAL effective values this surface renders with —
- * they are the same numbers `@avigopal/design-tokens` emits. Exposing them under
- * the `--sub-font-*` names the detector reads is an adapter, not a fabrication:
- * the detector forms a genuine judgment about genuine values.
- *
- * That is the point of an effect-reading validator. It cannot be fooled by how
- * the surface is factored, only by what it actually renders.
- */
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DISCOVERY_ENDPOINT, METABOB_API_KEY, VESSEL_ID } from "./config.ts";
+import { listQuestions } from "./store.ts";
+import { VIEW_REGIONS, currentView, type ViewEntry } from "./ui-views.ts";
+import { DIGEST_FILE, sourceDigest } from "../ui/source-digest.ts";
 
-import { VIEW_REGIONS, currentView, type ViewRegion } from "./ui-views.ts";
-import { emptyRefusals, templateRefusals } from "./write-refusals.ts";
-import { isSolicitation } from "./solicitation.ts";
-import { listPanels, questionView } from "./store.ts";
-import { classifyQuestion, malformedReason, type ClassifiableQuestion, type QuestionClass } from "./question-class.ts";
+const UI_DIR = resolve(import.meta.dir, "../ui");
+const DIST_DIGEST = join(UI_DIR, "dist", DIGEST_FILE);
 
-/** One kind of question, as a person meets it here, and what people have done with it. */
-export interface AskKindView {
-  readonly kind: string;
-  readonly count: number;
-  /** Not answered and not declined. */
-  readonly open: number;
-  /** How the rail presents them (ui/src/lib/questionClass): `ask` leads; the rest are folded. */
-  readonly presented_as: Partial<Record<QuestionClass, number>>;
-  /** The reader each question declared, by panel count: `none` when it declared none, marked when discovery did not list it. */
-  readonly answer_readers: Record<string, number>;
-  readonly outcomes: { answered: number; declined: number; ignored: number; complained: number } | null;
+export interface BundleStatus {
+  matches_source: boolean;
+  source_digest: string;
+  dist_digest: string | null;
 }
 
-export interface AsksView {
-  readonly total: number;
-  /** What the "Questions" count shows: open questions presented as asks. */
-  readonly open_asks: number;
-  readonly by_kind: readonly AskKindView[];
-  /** Up to five, newest first: what a writer sent that gives a person nothing to act on. */
-  readonly malformed: readonly { id: string; kind: string; title: string; reason: string }[];
+export function bundleStatus(): BundleStatus {
+  const src = sourceDigest(UI_DIR);
+  const dist = existsSync(DIST_DIGEST) ? readFileSync(DIST_DIGEST, "utf8").trim() : null;
+  return { matches_source: dist !== null && dist === src, source_digest: src, dist_digest: dist };
 }
 
-export function buildAsksView(listed: ReadonlySet<string> | null, malformedLimit = 5): AsksView {
-  const panels = listPanels()
-    .filter((pn) => isSolicitation(pn))
-    .map(questionView)
-    .map((q) => ({ ...q, readerListed: q.reader !== undefined && listed !== null && listed.has(q.reader) })) as unknown as (ClassifiableQuestion & { kind?: string; answered: boolean; declined: boolean; createdAt: number })[];
-  const byKind = new Map<string, { count: number; open: number; answered: number; declined: number; presented_as: Partial<Record<QuestionClass, number>>; answer_readers: Record<string, number> }>();
-  let openAsks = 0;
-  const malformed: { id: string; kind: string; title: string; reason: string; at: number }[] = [];
-  for (const q of panels) {
-    const kind = q.kind ?? "question";
-    const row = byKind.get(kind) ?? { count: 0, open: 0, answered: 0, declined: 0, presented_as: {}, answer_readers: {} };
-    const cls = classifyQuestion(q);
-    const open = !q.answered && !q.declined;
-    row.count += 1;
-    if (open) row.open += 1;
-    if (q.answered) row.answered += 1;
-    if (q.declined) row.declined += 1;
-    row.presented_as[cls] = (row.presented_as[cls] ?? 0) + 1;
-    const reader = q.reader === undefined ? "none" : q.readerListed ? q.reader : `${q.reader} (not listed)`;
-    row.answer_readers[reader] = (row.answer_readers[reader] ?? 0) + 1;
-    byKind.set(kind, row);
-    if (open && cls === "ask") openAsks += 1;
-    const why = malformedReason(q);
-    if (why) malformed.push({ id: q.id, kind, title: q.title, reason: why, at: q.createdAt });
+export async function resolveDiscovery(pointer: Record<string, unknown>): Promise<{ ok: boolean; status: number; body: unknown }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (METABOB_API_KEY) headers.Authorization = `ApiKey ${METABOB_API_KEY}`;
+  try {
+    const r = await fetch(`${DISCOVERY_ENDPOINT}/resolve`, { method: "POST", headers, body: JSON.stringify({ pointer }), signal: AbortSignal.timeout(8000) });
+    const body = await r.json().catch(() => null);
+    return { ok: r.ok, status: r.status, body };
+  } catch (err) {
+    return { ok: false, status: 0, body: { error: String(err) } };
   }
-  return {
-    total: panels.length,
-    open_asks: openAsks,
-    by_kind: [...byKind.entries()]
-      .map(([kind, r]) => ({
-        kind,
-        count: r.count,
-        open: r.open,
-        presented_as: r.presented_as,
-        answer_readers: r.answer_readers,
-        outcomes: r.answered + r.declined > 0
-          ? { answered: r.answered, declined: r.declined, ignored: 0, complained: 0 }
-          : null,
-      }))
-      .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind)),
-    malformed: malformed
-      .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
-      .slice(0, malformedLimit)
-      .map(({ at: _at, ...m }) => m),
-  };
 }
 
-/** Effective font sizes this surface renders with, in px. */
-export const FONT_SCALE_PX = {
-  "--sub-font-xs": 12,
-  "--sub-font-sm": 12.5,
-  "--sub-font-base": 14.5,
-  "--sub-font-lg": 17,
-  "--sub-font-xl": 21,
-} as const;
+export const unwrapRows = (body: unknown): Array<Record<string, unknown>> => {
+  if (Array.isArray(body)) return body as Array<Record<string, unknown>>;
+  const b = body as { content?: unknown; rows?: unknown; questions?: unknown } | null;
+  if (Array.isArray(b?.content)) return b.content as Array<Record<string, unknown>>;
+  if (Array.isArray(b?.rows)) return b.rows as Array<Record<string, unknown>>;
+  if (Array.isArray(b?.questions)) return b.questions as Array<Record<string, unknown>>;
+  return [];
+};
 
-/** Component counts the density rule reads. */
-export const COMPONENT_COUNTS = {
-  cards: 3,
-  chips: 7,
-  feed_lines: 50,
-  max_chips_per_row: 7,
-} as const;
+export interface EntryReadMeasurement {
+  title: string;
+  shape: string;
+  ok: boolean;
+  count: number;
+  folded: boolean;
+}
 
 export interface UiViewReport {
-  goal_dispatch: {
-    open: boolean;
-    effective_tokens: Record<string, string>;
-    component_counts: Record<string, number>;
-  };
   surface: string;
-  /** The questions rail: what is asked of people here, how it is presented, and what they did with it. */
-  asks: AsksView;
-  /**
-   * The view in force per region (src/ui-views.ts): its entries in draw order and the
-   * revision. Revision 0 is the default. This is the view the page draws, and `not_drawn`
-   * names a newer stored view it passed over, with the reason.
-   */
-  views: Record<string, RegionView>;
-  /** New panels and questions refused for carrying nothing, per shape, since `since` (src/write-refusals.ts). */
-  refused_empty_writes: { uiPanel_write: number; uiQuestion_write: number; since: number };
-  /** Panels and questions refused for a naming field still a template placeholder, per shape, since `since`. */
-  refused_template_writes: { uiPanel_write: number; uiQuestion_write: number; human_input: number; since: number };
+  bundle: BundleStatus;
+  exposure: { total_rows: number; last_at: string | null; shown_ids_count: number; viewport: { width: number; height: number } | null };
+  engagement: { person_outcomes: number; ui_answers: number; open_questions: number; open_person_waits: number };
+  entry_reads: EntryReadMeasurement[];
+  views: Record<string, { id: string; revision: number; entries: readonly ViewEntry[]; faces: Readonly<Record<string, string>>; not_drawn: { id: string; refusal: string; detail: string } | null; written_by: string | null; written_at: number | null; is_default: boolean }>;
 }
 
-export interface RegionView {
-  id: string;
-  revision: number;
-  /** What the region draws, in order: each a pointer and its form. */
-  entries: readonly Readonly<Record<string, unknown>>[];
-  /** The face a row's words are drawn in, by the row's role. */
-  faces: Readonly<Record<string, string>>;
-  /** A newer stored view that is not drawn, and why; null when the newest is in force. */
-  not_drawn: { id: string; refusal: string; detail: string } | null;
-  written_by: string | null;
-  /** The run the write named: dispatch, execution and template ids, as the writer claimed them. */
-  run: { dispatch_id: string | null; execution_id: string | null; template_id: string | null } | null;
-  written_at: number | null;
-  undo_of: number | null;
-  /** On a revision written by restore or default: the revision it restored (0 = the default). */
-  restore_of: number | null;
-  /** The region draws its default as defined now, not a copy of it. */
-  is_default: boolean;
-}
-
-function buildViews(): Record<string, RegionView> {
-  const out: Record<string, RegionView> = {};
+export function buildUiView(): UiViewReport {
+  const views: UiViewReport["views"] = {};
   for (const region of VIEW_REGIONS) {
     const v = currentView(region);
-    out[region] = { id: v.id, revision: v.revision, entries: v.entries, faces: v.faces, not_drawn: v.notDrawn, written_by: v.writtenBy, run: v.run ? { dispatch_id: v.run.dispatchId, execution_id: v.run.executionId, template_id: v.run.templateId } : null, written_at: v.revision > 0 ? v.writtenAt : null, undo_of: v.undoOf, restore_of: v.restoreOf ?? null, is_default: v.isDefault === true };
-  }
-  return out;
-}
-
-/**
- * `overrides` are the live `renderPolicy.tokenOverrides`. They are folded in
- * here so the detector reads the values the surface is ACTUALLY rendering with
- * right now — not the values it shipped with. An effect-reading validator that
- * reads compile-time defaults is reading a stale surface.
- */
-export function buildUiView(overrides: Record<string, string>, listed: ReadonlySet<string> | null): UiViewReport {
-  const effective_tokens: Record<string, string> = {};
-  for (const [k, v] of Object.entries(FONT_SCALE_PX)) {
-    effective_tokens[k] = `${v}px`;
-  }
-  // Map the surface's own --sf-* override names onto the --sub-font-* names the
-  // detector reads, so a live fix is visible to it.
-  const SF_TO_SUB: Record<string, string> = {
-    "--sf-text-xs": "--sub-font-xs",
-    "--sf-text-sm": "--sub-font-sm",
-    "--sf-text-base": "--sub-font-base",
-    "--sf-text-lg": "--sub-font-lg",
-    "--sf-text-xl": "--sub-font-xl",
-  };
-  for (const [k, v] of Object.entries(overrides)) {
-    const mapped = SF_TO_SUB[k] ?? (k.startsWith("--sub-font-") ? k : null);
-    if (mapped) effective_tokens[mapped] = v;
+    views[region] = { id: v.id, revision: v.revision, entries: v.entries, faces: v.faces, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.revision > 0 ? v.writtenAt : null, is_default: v.isDefault };
   }
   return {
-    goal_dispatch: {
-      open: true,
-      effective_tokens,
-      // STILL DECLARED, and still the cautionary instance two other modules in
-      // this vessel cite by name. Left alone in this change rather than quietly
-      // half-fixed: making these measured needs the browser to report component
-      // counts the way it now reports form decisions, and doing it as a
-      // side-effect of the form work would ship an unreviewed second census.
-      // The form census beside it is measured; the difference is deliberate and
-      // this comment is the record of it.
-      component_counts: { ...COMPONENT_COUNTS },
-    },
-    surface: "human-surface-vessel",
-    asks: buildAsksView(listed),
-    views: buildViews(),
-    refused_empty_writes: emptyRefusals(),
-    refused_template_writes: templateRefusals(),
+    surface: VESSEL_ID,
+    bundle: bundleStatus(),
+    exposure: { total_rows: 0, last_at: null, shown_ids_count: 0, viewport: null },
+    engagement: { person_outcomes: 0, ui_answers: 0, open_questions: listQuestions(true).length, open_person_waits: 0 },
+    entry_reads: [],
+    views,
   };
+}
+
+export async function buildUiViewAsync(resolveFn = resolveDiscovery): Promise<UiViewReport> {
+  const base = buildUiView();
+  const [expRes, outRes, ansRes, waitRes] = await Promise.all([
+    resolveFn({ type: "record_read", shape: "exposure" }),
+    resolveFn({ type: "record_read", shape: "outcome", where: { role: "person" } }),
+    resolveFn({ type: "record_read", shape: "uiAnswer" }),
+    resolveFn({ type: "record_read", shape: "person_wait" }),
+  ]);
+  const exps = unwrapRows(expRes.body);
+  const lastExp = exps.at(-1);
+  const shown = Array.isArray(lastExp?.shown) ? lastExp.shown : [];
+  const vp = lastExp?.viewport && typeof lastExp.viewport === "object" ? (lastExp.viewport as { width?: unknown; height?: unknown }) : null;
+  base.exposure = {
+    total_rows: exps.length,
+    last_at: typeof lastExp?.at === "string" ? lastExp.at : typeof lastExp?.t === "string" ? lastExp.t : null,
+    shown_ids_count: shown.length,
+    viewport: typeof vp?.width === "number" && typeof vp?.height === "number" ? { width: vp.width, height: vp.height } : null,
+  };
+  base.engagement = {
+    person_outcomes: unwrapRows(outRes.body).length,
+    ui_answers: unwrapRows(ansRes.body).length,
+    open_questions: listQuestions(true).length,
+    open_person_waits: unwrapRows(waitRes.body).length,
+  };
+  const landing = currentView("landing");
+  base.entry_reads = await Promise.all(
+    landing.entries.map(async (e): Promise<EntryReadMeasurement> => {
+      const shape = e.pointer.type === "record_read" ? String(e.pointer.shape ?? "record_read") : e.pointer.type;
+      const title = e.title ?? shape;
+      if (e.pointer.type === "uiQuestion") {
+        const qs = listQuestions(e.pointer.open === true ? true : undefined);
+        return { title, shape, ok: true, count: qs.length, folded: e.folded === true };
+      }
+      const res = await resolveFn({ ...e.pointer });
+      return { title, shape, ok: res.ok, count: res.ok ? unwrapRows(res.body).length : 0, folded: e.folded === true };
+    }),
+  );
+  return base;
 }
