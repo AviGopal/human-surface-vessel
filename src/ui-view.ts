@@ -1,12 +1,28 @@
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DISCOVERY_ENDPOINT, METABOB_API_KEY, VESSEL_ID } from "./config.ts";
 import { listQuestions } from "./store.ts";
 import { VIEW_REGIONS, currentView, type ViewEntry } from "./ui-views.ts";
-import { DIGEST_FILE, sourceDigest } from "../ui/source-digest.ts";
 
+const DIGEST_FILE = ".source-digest";
 const UI_DIR = resolve(import.meta.dir, "../ui");
 const DIST_DIGEST = join(UI_DIR, "dist", DIGEST_FILE);
+
+function sourceDigest(dir: string): string {
+  const h = createHash("sha256");
+  const walk = (d: string): void => {
+    if (!existsSync(d)) return;
+    for (const name of readdirSync(d).sort()) {
+      const full = join(d, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else { h.update(full.slice(dir.length)); h.update(readFileSync(full)); }
+    }
+  };
+  walk(join(dir, "src"));
+  for (const f of ["index.html", "package.json"]) { const full = join(dir, f); if (existsSync(full)) h.update(readFileSync(full)); }
+  return h.digest("hex");
+}
 
 export interface BundleStatus {
   matches_source: boolean;
