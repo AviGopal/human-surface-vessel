@@ -36,9 +36,13 @@ export function bundleStatus(): BundleStatus {
   return { matches_source: dist !== null && dist === src, source_digest: src, dist_digest: dist };
 }
 
-export async function resolveDiscovery(pointer: Record<string, unknown>): Promise<{ ok: boolean; status: number; body: unknown }> {
+export async function resolveDiscovery(
+  pointer: Record<string, unknown>,
+  authOverride?: string,
+): Promise<{ ok: boolean; status: number; body: unknown }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (METABOB_API_KEY) headers.Authorization = `ApiKey ${METABOB_API_KEY}`;
+  const auth = authOverride?.trim() || (METABOB_API_KEY ? `ApiKey ${METABOB_API_KEY}` : "");
+  if (auth) headers.Authorization = auth;
   try {
     const r = await fetch(`${DISCOVERY_ENDPOINT}/resolve`, { method: "POST", headers, body: JSON.stringify({ pointer }), signal: AbortSignal.timeout(8000) });
     const body = await r.json().catch(() => null);

@@ -8,9 +8,12 @@ import { admittedCaller, requireCaller } from "../inbound-auth.ts";
 
 export const impulsesRouter = new Hono();
 
-async function writeWal(row: Record<string, unknown>, role = "operator"): Promise<boolean> {
-  const r = await resolveDiscovery({ type: "record_write", row: { input_refs: [], ...row }, writer: VESSEL_ID, role });
-  return r.ok;
+async function writeWal(
+  row: Record<string, unknown>,
+  role = "operator",
+  authOverride?: string,
+): Promise<{ ok: boolean; status: number; body: unknown }> {
+  return resolveDiscovery({ type: "record_write", row: { input_refs: [], ...row }, writer: VESSEL_ID, role }, authOverride);
 }
 
 export async function syncViewsFromWal(): Promise<void> {
@@ -91,9 +94,13 @@ impulsesRouter.post("/resolve", requireCaller("/v2/impulses/resolve"), async (c)
       const id = typeof pointer.question_id === "string" ? pointer.question_id : typeof pointer.id === "string" ? pointer.id : "";
       const answer = pointer.answer ?? pointer.value;
       if (!id || answer === undefined) return c.json({ error: "question_id and answer are required" }, 422);
+      if (!getQuestion(id)) return c.json({ error: "question not found" }, 404);
+      const inboundAuth = c.req.header("authorization") ?? undefined;
+      const walRes = await writeWal({ shape: "uiAnswer", question_id: id, answer }, "person", inboundAuth);
+      if (walRes.status === 401 || walRes.status === 403) {
+        return c.json({ error: "person_credential_required", detail: walRes.body }, walRes.status as 403);
+      }
       const q = recordAnswer(id, answer);
-      if (!q) return c.json({ error: "question not found" }, 404);
-      await writeWal({ shape: "uiAnswer", question_id: q.id, answer }, "person");
       return c.json({ resolved: true, shape: "uiAnswer", question: q });
     }
     case "renderPolicy":

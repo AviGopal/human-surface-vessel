@@ -82,7 +82,7 @@ const handleResolve = async (c: Context) => {
   const pointer = body?.pointer && typeof body.pointer === "object" ? body.pointer : (body as Record<string, unknown> | null);
   if (!pointer || typeof pointer.type !== "string") return c.json({ error: "Missing pointer.type" }, 400);
   const sess = sessionOf(c.req.header("cookie"));
-  if (isWritePointerType(pointer.type) && !sess) return c.json({ error: "sign_in_required" }, 401);
+  if ((isWritePointerType(pointer.type) || pointer.type === "human_input") && !sess) return c.json({ error: "sign_in_required" }, 401);
   const key = sess?.apiKey ?? process.env.METABOB_API_KEY ?? METABOB_API_KEY;
   if (!key) return c.json({ error: "no_api_key" }, 503);
   const up = await viaDiscovery(pointer, key);

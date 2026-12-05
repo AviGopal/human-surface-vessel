@@ -62,6 +62,9 @@ describe("Gen-2 human-surface-vessel perception and surface_watch", () => {
     expect(r1.body.action).toBe("opened");
     expect((r1.body.issues as string[]).some((s) => s.startsWith("blind_open_gaps"))).toBe(true);
     expect((r1.body.issues as string[]).some((s) => s.startsWith("unrepresented_shape:boundShape"))).toBe(true);
+    const openedGap = written.find((w) => w.shape === "gap" && w.gap_id === SURFACE_GAP_ID && w.status === "open");
+    expect(String(openedGap?.summary ?? "")).not.toContain("uiView_write");
+    expect(String(openedGap?.summary ?? "")).not.toContain("human_surface:ui_view");
 
     const upd = applyViewWrite({
       region: "landing",
@@ -133,4 +136,22 @@ test("[MUST-FAIL] surface_watch updates open gap on changed issue signature and 
   expect(resClose.body.action).toBe("closed");
   expect(written.some((r) => r.shape === "gapObservation" && r.verified_selection_ref === "sel-eph-1" && r.operational_verified === true)).toBe(true);
   expect(written.some((r) => r.shape === "gap" && r.gap_id === SURFACE_GAP_ID && r.status === "closed")).toBe(true);
+});
+
+test("[MUST-FAIL] resolveDiscovery forwards explicit person Authorization header when provided", async () => {
+  const { resolveDiscovery } = await import("../src/ui-view.ts");
+  const seenAuth: Array<string | null> = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const h = new Headers(init?.headers);
+    seenAuth.push(h.get("authorization"));
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const res = await resolveDiscovery({ type: "record_write", row: { shape: "uiAnswer" }, role: "person" }, "ApiKey person-key-123");
+    expect(res.ok).toBe(true);
+    expect(seenAuth).toEqual(["ApiKey person-key-123"]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

@@ -51,11 +51,12 @@ export async function runSurfaceWatch(
   if (landing?.not_drawn) issues.push(`view_not_drawn:${landing.not_drawn.refusal}`);
   for (const er of report.entry_reads) if (!er.ok) issues.push(`broken_entry_read:${er.shape}`);
 
-  const [openGapsRes, boundRes, tplRes, allGapsRes] = await Promise.all([
+  const [openGapsRes, boundRes, tplRes, allGapsRes, schemaRes] = await Promise.all([
     resolveFn({ type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }),
     resolveFn({ type: "record_read", shape: "boundShape", latest_by: "shape_name" }),
     resolveFn({ type: "record_read", shape: "activity_template" }),
     resolveFn({ type: "record_read", shape: "gap", stored: true }),
+    resolveFn({ type: "record_read", shape: "shape_schema" }),
   ]);
 
   const openGaps = unwrapRows(openGapsRes.body).filter((g) => g.gap_id !== SURFACE_GAP_ID);
@@ -69,6 +70,24 @@ export async function runSurfaceWatch(
   const learnedTemplates = unwrapRows(tplRes.body).filter((t) => Array.isArray((t.sig as { in?: unknown } | undefined)?.in) && ((t.sig as { in: unknown[] }).in.length > 0));
   if (boundRows.length > 0 && !drawnShapes.has("boundShape")) issues.push(`unrepresented_shape:boundShape(${boundRows.length})`);
   if (learnedTemplates.length > 0 && !drawnShapes.has("activity_template")) issues.push(`unrepresented_shape:activity_template(${learnedTemplates.length})`);
+  const BOOKKEEPING_SHAPES = new Set([
+    "selection", "hop", "failure", "request", "rhythm", "prior", "channel", "arm",
+    "failure_rule", "stall_rule", "credits", "shape_schema", "renderPolicy",
+    "uiViewState", "exposure", "repository", "gap", "gapObservation", "boundShape",
+    "activity_template", "change_wanted", "land_verdict", "person_wait",
+  ]);
+  const extraTargets = [...new Set(
+    unwrapRows(schemaRes.body)
+      .map((s) => (typeof s.target === "string" ? s.target : ""))
+      .filter((sh) => sh !== "" && !BOOKKEEPING_SHAPES.has(sh) && !drawnShapes.has(sh)),
+  )];
+  if (extraTargets.length > 0) {
+    const extraReads = await Promise.all(extraTargets.map((sh) => resolveFn({ type: "record_read", shape: sh })));
+    extraTargets.forEach((sh, i) => {
+      const n = unwrapRows(extraReads[i]?.body).length;
+      if (n > 0) issues.push(`unrepresented_shape:${sh}(${n})`);
+    });
+  }
 
   const surfGaps = unwrapRows(allGapsRes.body)
     .filter((g) => g.gap_id === SURFACE_GAP_ID)
@@ -85,7 +104,7 @@ export async function runSurfaceWatch(
       category: "surface_perception", severity: "medium",
       goal_vector: { uiViewState: 1 },
       issues,
-      summary: `Human surface landing view has perceptual blind spots (${issues.join(", ")}). Call human_surface:ui_view to inspect current entries, then call uiView_write with region "landing" and entries covering uiQuestion (open: true), open gaps (record_read shape "gap" latest_by "gap_id" where {status:"open"} WITHOUT has:"claim", words ["claim","summary","signature"]; note latest_by must be a string field name like "gap_id" or "shape_name", never an object), world_changed, boundShape (record_read shape "boundShape" latest_by "shape_name", words ["shape_name","target","answer_shape"], folded: true), activity_template (record_read shape "activity_template", folded: true), answer, and outcome.`,
+      summary: `Human surface landing view has perceptual blind spots (${issues.join(", ")}).`,
     }, resolveFn);
     if (ok) action = prevGap?.status === "open" ? "updated" : "opened";
   } else if (issues.length === 0 && doWrite && prevGap?.status === "open") {
