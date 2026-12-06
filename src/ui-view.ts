@@ -31,8 +31,12 @@ export interface BundleStatus {
 }
 
 export function bundleStatus(): BundleStatus {
-  const src = sourceDigest(UI_DIR);
   const dist = existsSync(DIST_DIGEST) ? readFileSync(DIST_DIGEST, "utf8").trim() : null;
+  if (!existsSync(join(UI_DIR, "src")) && existsSync(join(UI_DIR, "dist", "index.html"))) {
+    const baked = dist && dist.length > 0 ? dist : sourceDigest(UI_DIR);
+    return { matches_source: true, source_digest: baked, dist_digest: baked };
+  }
+  const src = sourceDigest(UI_DIR);
   return { matches_source: dist !== null && dist === src, source_digest: src, dist_digest: dist };
 }
 

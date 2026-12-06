@@ -155,3 +155,33 @@ test("[MUST-FAIL] resolveDiscovery forwards explicit person Authorization header
     globalThis.fetch = origFetch;
   }
 });
+
+test("[MUST-FAIL] surface_watch marks infra-only bundle/HTTP issues walkable: false while keeping perceptual view issues walkable: true", async () => {
+  clearViewsForTests();
+  applyViewWrite({
+    region: "landing",
+    entries: [
+      { pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }, form: "rows" },
+      { pointer: { type: "record_read", shape: "boundShape", latest_by: "shape_name" }, form: "rows", folded: true },
+      { pointer: { type: "record_read", shape: "activity_template" }, form: "rows", folded: true },
+    ],
+  }, "test");
+  const written: Array<Record<string, unknown>> = [];
+  const fakeFetch = (async (url: string | URL) => {
+    if (String(url).endsWith("/")) return new Response('<script type="module" src="/assets/app.js"></script>', { status: 200, headers: { "content-security-policy": "default-src 'self'" } });
+    return new Response("console.log(1)", { status: 200 });
+  }) as unknown as typeof fetch;
+  const res = await runSurfaceWatch({ write: true }, {
+    fetchFn: fakeFetch,
+    bundleCheck: () => ({ matches_source: false, source_digest: "aaa", dist_digest: "bbb" }),
+    resolveFn: async (ptr) => {
+      if (ptr.type === "record_write") { written.push(ptr.row as Record<string, unknown>); return { ok: true, status: 200, body: { id: "w-infra" } }; }
+      return { ok: true, status: 200, body: [] };
+    },
+  });
+  expect(res.body.action).toBe("opened");
+  expect(res.body.issues).toEqual(["ui_bundle_stale_source_digest"]);
+  const g = written.find((r) => r.shape === "gap" && r.gap_id === SURFACE_GAP_ID);
+  expect(g?.walkable).toBe(false);
+  expect(g?.goal_vector).toBeUndefined();
+});

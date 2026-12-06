@@ -97,12 +97,15 @@ export async function runSurfaceWatch(
   const firstOpenSeq = Number(surfGaps.find((g) => g.status === "open" && Number(g.seq ?? 0) > lastClosedSeq)?.seq ?? prevGap?.seq ?? 0);
   const issueSig = (xs: unknown): string => Array.isArray(xs) ? xs.map((x) => String(x).replace(/\(\d+\)|_\d+_/g, "")).join("|") : "";
 
+  const PERCEPTUAL_PREFIXES = ["view_not_drawn:", "broken_entry_read:", "blind_open_gaps:", "unrepresented_shape:"];
+  const hasPerceptualIssue = issues.some((iss) => PERCEPTUAL_PREFIXES.some((p) => iss.startsWith(p)));
+
   let action = "unchanged";
   if (issues.length > 0 && doWrite && (prevGap?.status !== "open" || issueSig(prevGap.issues) !== issueSig(issues))) {
     const ok = await writeDetectorRow({
-      shape: "gap", gap_id: SURFACE_GAP_ID, status: "open", walkable: true,
+      shape: "gap", gap_id: SURFACE_GAP_ID, status: "open", walkable: hasPerceptualIssue,
       category: "surface_perception", severity: "medium",
-      goal_vector: { uiViewState: 1 },
+      ...(hasPerceptualIssue ? { goal_vector: { uiViewState: 1 } } : {}),
       issues,
       summary: `Human surface landing view has perceptual blind spots (${issues.join(", ")}).`,
     }, resolveFn);
