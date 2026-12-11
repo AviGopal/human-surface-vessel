@@ -185,3 +185,40 @@ test("[MUST-FAIL] surface_watch marks infra-only bundle/HTTP issues walkable: fa
   expect(g?.walkable).toBe(false);
   expect(g?.goal_vector).toBeUndefined();
 });
+
+test("[MUST-FAIL] surface_watch ignores retired, synthetic wh_, bookkeeping, and invalid legacy described schemas", async () => {
+  clearViewsForTests();
+  applyViewWrite({
+    region: "landing",
+    entries: [
+      { pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }, form: "rows" },
+      { pointer: { type: "record_read", shape: "boundShape", latest_by: "shape_name" }, form: "rows", folded: true },
+      { pointer: { type: "record_read", shape: "activity_template" }, form: "rows", folded: true },
+    ],
+  }, "test");
+  const fakeFetch = (async (url: string | URL) => {
+    if (String(url).endsWith("/")) return new Response('<script type="module" src="/assets/app.js"></script>', { status: 200, headers: { "content-security-policy": "default-src 'self'" } });
+    return new Response("console.log(1)", { status: 200 });
+  }) as unknown as typeof fetch;
+  const schemas = [
+    { id: "s1", seq: 1, shape: "shape_schema", role: "owner", target: "outcome", inputs: ["answer"] },
+    { id: "s2", seq: 2, shape: "shape_schema", role: "owner", target: "wh_463405b5_out", inputs: ["world_changed"] },
+    { id: "s3", seq: 3, shape: "shape_schema", role: "described", target: "retired_shape", inputs: ["world_changed"] },
+    { id: "s4", seq: 4, shape: "shape_schema", role: "described", target: "retired_shape", inputs: ["world_changed"], retired: true },
+    { id: "s5", seq: 5, shape: "shape_schema", role: "described", target: "bad_hop_lane", inputs: ["hop"] },
+    { id: "s6", seq: 6, shape: "shape_schema", role: "described", target: "good_domain_shape", inputs: ["world_changed"] },
+  ];
+  const res = await runSurfaceWatch({ write: false }, {
+    fetchFn: fakeFetch,
+    bundleCheck: () => ({ matches_source: true, source_digest: "aaa", dist_digest: "aaa" }),
+    resolveFn: async (ptr) => {
+      if (ptr.shape === "shape_schema") return { ok: true, status: 200, body: schemas };
+      if (ptr.shape === "good_domain_shape") return { ok: true, status: 200, body: [{ id: "gd-1", seq: 10 }] };
+      if (ptr.shape === "outcome" || ptr.shape === "wh_463405b5_out" || ptr.shape === "retired_shape" || ptr.shape === "bad_hop_lane") {
+        return { ok: true, status: 200, body: [{ id: "x-1", seq: 11 }] };
+      }
+      return { ok: true, status: 200, body: [] };
+    },
+  });
+  expect(res.body.issues).toEqual(["unrepresented_shape:good_domain_shape(1)"]);
+});

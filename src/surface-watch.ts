@@ -75,11 +75,32 @@ export async function runSurfaceWatch(
     "failure_rule", "stall_rule", "credits", "shape_schema", "renderPolicy",
     "uiViewState", "exposure", "repository", "gap", "gapObservation", "boundShape",
     "activity_template", "change_wanted", "land_verdict", "person_wait",
+    "outcome", "due", "attempt_explanation", "interpolate", "llm_completion",
   ]);
+  const SYNTH_BENCH_RE = /^(?:wh|z)_[0-9a-f]{8}_/;
+  const VALID_DESC_TARGET_RE = /^[a-z][a-z0-9_]{2,63}$/;
+  const HEX_ID_RE = /^[0-9a-f]{16,}$/i;
+  const BAD_DESC_INPUTS = new Set(["cwd", "string", "number", "object", "array", "pool", "repo"]);
+  const latestSchemas = new Map<string, Record<string, unknown>>();
+  for (const s of unwrapRows(schemaRes.body).sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0))) {
+    const tgt = typeof s.target === "string" ? s.target : "";
+    if (!tgt) continue;
+    latestSchemas.set(`${tgt}|${String(s.variant ?? "")}`, s);
+  }
   const extraTargets = [...new Set(
-    unwrapRows(schemaRes.body)
-      .map((s) => (typeof s.target === "string" ? s.target : ""))
-      .filter((sh) => sh !== "" && !BOOKKEEPING_SHAPES.has(sh) && !drawnShapes.has(sh)),
+    [...latestSchemas.values()]
+      .filter((s) => {
+        if (s.retired === true || s.role === "walk") return false;
+        const tgt = typeof s.target === "string" ? s.target : "";
+        if (!tgt || BOOKKEEPING_SHAPES.has(tgt) || drawnShapes.has(tgt) || SYNTH_BENCH_RE.test(tgt)) return false;
+        if (s.role === "described") {
+          if (!VALID_DESC_TARGET_RE.test(tgt)) return false;
+          const ins = [s.inputs ?? []].flat().map((e) => typeof e === "object" && e !== null ? String((e as { shape?: unknown }).shape ?? "") : String(e ?? "")).filter(Boolean);
+          if (ins.length === 0 || ins.some((sh) => BOOKKEEPING_SHAPES.has(sh) || HEX_ID_RE.test(sh) || BAD_DESC_INPUTS.has(sh))) return false;
+        }
+        return true;
+      })
+      .map((s) => String(s.target)),
   )];
   if (extraTargets.length > 0) {
     const extraReads = await Promise.all(extraTargets.map((sh) => resolveFn({ type: "record_read", shape: sh })));
