@@ -69,9 +69,10 @@ proxyRouter.get("/views/:region", async (c) => {
   const region = c.req.param("region") as ViewRegion;
   if (!VIEW_REGIONS.includes(region)) return c.json({ error: "unknown_region" }, 404);
   const v = currentView(region);
-  const drawsDefault = JSON.stringify(v.entries) === JSON.stringify(DEFAULT_VIEWS[region].entries);
+  const drawsDefault = !v.isComponentView && JSON.stringify(v.entries) === JSON.stringify(DEFAULT_VIEWS[region].entries);
   return c.json({
-    id: v.id, region: v.region, revision: v.revision, above: PAGE_ENTRIES, entries: v.entries,
+    id: v.id, region: v.region, revision: v.revision, catalogId: v.catalogId, reads: v.reads, components: v.components,
+    isComponentView: v.isComponentView === true, above: PAGE_ENTRIES, entries: v.entries,
     faces: v.faces, readers: VERDICT_READERS, notDrawn: v.notDrawn, writtenBy: v.writtenBy,
     writtenAt: v.writtenAt, isDefault: v.isDefault, drawsDefault, intervalMs: getRenderPolicy().recheck.intervalMs,
   });

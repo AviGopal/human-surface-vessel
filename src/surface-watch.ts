@@ -65,7 +65,10 @@ export async function runSurfaceWatch(
     issues.push(`blind_open_gaps:wal_has_${openGaps.length}_but_view_draws_0`);
   }
 
-  const drawnShapes = new Set(landing?.entries.map((e) => (e.pointer.type === "record_read" ? String(e.pointer.shape ?? "") : e.pointer.type)) ?? []);
+  const drawnShapes = new Set([
+    ...(landing?.entries.map((e) => (e.pointer.type === "record_read" ? String(e.pointer.shape ?? "") : e.pointer.type)) ?? []),
+    ...Object.values(landing?.reads ?? {}).map((p) => (p.type === "record_read" ? String(p.shape ?? "") : p.type)),
+  ]);
   const boundRows = unwrapRows(boundRes.body);
   const learnedTemplates = unwrapRows(tplRes.body).filter((t) => Array.isArray((t.sig as { in?: unknown } | undefined)?.in) && ((t.sig as { in: unknown[] }).in.length > 0));
   if (boundRows.length > 0 && !drawnShapes.has("boundShape")) issues.push(`unrepresented_shape:boundShape(${boundRows.length})`);

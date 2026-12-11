@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { DISCOVERY_SHAPES, VESSEL_ID } from "../config.ts";
-import { getQuestion, getRenderPolicy, listQuestions, recordAnswer, setRenderPolicy, upsertQuestion } from "../store.ts";
-import { applyViewWrite, currentView, loadViewRevision, VIEW_REGIONS, type StoredView, type ViewRegion } from "../ui-views.ts";
+import { applyRenderPolicyWrite, emit, getQuestion, getRenderPolicy, listQuestions, recordAnswer, setRenderPolicy, upsertQuestion } from "../store.ts";
+import { applyViewWrite, CATALOG_ID, currentView, entriesToA2ui, loadViewRevision, readsToSummaryEntries, recordInvalidLoadedView, validateComponents, validateEntries, VIEW_REGIONS, type StoredView, type ViewRegion } from "../ui-views.ts";
 import { buildUiViewAsync, resolveDiscovery, unwrapRows } from "../ui-view.ts";
 import { runSurfaceWatch } from "../surface-watch.ts";
 import { admittedCaller, requireCaller } from "../inbound-auth.ts";
@@ -21,19 +21,53 @@ export async function syncViewsFromWal(): Promise<void> {
   if (!res.ok) return;
   for (const r of unwrapRows(res.body)) {
     const region = r.region as ViewRegion;
-    if (!VIEW_REGIONS.includes(region) || !Array.isArray(r.entries)) continue;
+    if (!VIEW_REGIONS.includes(region)) continue;
     const rev = Number(r.revision ?? 0);
     if (!Number.isInteger(rev) || rev < 0) continue;
-    loadViewRevision({
-      id: typeof r.id === "string" && r.id.includes("@") ? r.id : `${region}@${rev}`,
-      region, revision: rev, entries: r.entries as StoredView["entries"],
-      faces: (r.faces && typeof r.faces === "object" ? r.faces : {}) as StoredView["faces"],
+    const vid = typeof r.id === "string" && r.id.includes("@") ? r.id : `${region}@${rev}`;
+    const faces = (r.faces && typeof r.faces === "object" ? r.faces : {}) as StoredView["faces"];
+    const baseMeta = {
+      id: vid,
+      region,
+      revision: rev,
+      faces,
       notDrawn: (r.not_drawn ?? r.notDrawn ?? null) as StoredView["notDrawn"],
       writtenBy: typeof r.written_by === "string" ? r.written_by : typeof r.writer === "string" ? r.writer : null,
       writtenAt: typeof r.written_at === "number" ? r.written_at : Date.parse(String(r.t ?? "")) || Date.now(),
       undoOf: typeof r.undo_of === "number" ? r.undo_of : null,
       restoreOf: typeof r.restore_of === "number" ? r.restore_of : null,
       isDefault: r.is_default === true,
+    };
+    if (r.is_component_view === true || (Array.isArray(r.components) && !Array.isArray(r.entries))) {
+      const val = validateComponents(r.components, r.reads);
+      if (!val.ok) {
+        recordInvalidLoadedView(region, vid, val.refusal, val.detail);
+        continue;
+      }
+      loadViewRevision({
+        ...baseMeta,
+        catalogId: typeof r.catalogId === "string" ? r.catalogId : CATALOG_ID,
+        reads: val.reads,
+        components: val.components,
+        entries: readsToSummaryEntries(val.reads, val.components),
+        isComponentView: true,
+      });
+      continue;
+    }
+    if (!Array.isArray(r.entries)) continue;
+    const val = validateEntries(r.entries);
+    if (!val.ok) {
+      recordInvalidLoadedView(region, vid, val.refusal, val.detail);
+      continue;
+    }
+    const a2ui = entriesToA2ui(val.entries);
+    loadViewRevision({
+      ...baseMeta,
+      catalogId: a2ui.catalogId,
+      reads: a2ui.reads,
+      components: a2ui.components,
+      entries: val.entries,
+      isComponentView: false,
     });
   }
 }
@@ -106,9 +140,10 @@ impulsesRouter.post("/resolve", requireCaller("/v2/impulses/resolve"), async (c)
     case "renderPolicy":
       return c.json({ resolved: true, shape: "renderPolicy", policy: getRenderPolicy() });
     case "renderPolicy_write": {
-      const next = setRenderPolicy((pointer.policy ?? pointer) as Record<string, unknown>);
-      await writeWal({ shape: "renderPolicy", policy: next });
-      return c.json({ resolved: true, shape: "renderPolicy", policy: next });
+      const res = applyRenderPolicyWrite(pointer);
+      if (!res.ok) return c.json({ error: res.detail, refusal: res.refusal }, 422);
+      await writeWal({ shape: "renderPolicy", policy: res.policy, written_by: caller?.label ?? VESSEL_ID });
+      return c.json({ resolved: true, shape: "renderPolicy", policy: res.policy });
     }
     case "human_surface:ui_view": {
       await syncViewsFromWal();
@@ -119,15 +154,16 @@ impulsesRouter.post("/resolve", requireCaller("/v2/impulses/resolve"), async (c)
       const region = (typeof pointer.region === "string" ? pointer.region : "landing") as ViewRegion;
       if (!VIEW_REGIONS.includes(region)) return c.json({ error: `unknown region ${region}` }, 400);
       const v = currentView(region);
-      return c.json({ resolved: true, shape: "uiViewState", ...v, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, is_default: v.isDefault });
+      return c.json({ resolved: true, shape: "uiViewState", ...v, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, undo_of: v.undoOf, restore_of: v.restoreOf, is_default: v.isDefault, is_component_view: v.isComponentView === true });
     }
     case "uiView_write": {
       await syncViewsFromWal();
       const res = applyViewWrite(pointer, caller?.label ?? VESSEL_ID);
       if (!res.ok) return c.json({ error: res.detail, refusal: res.refusal }, res.status as 422);
       const v = res.view;
-      await writeWal({ shape: "uiViewState", region: v.region, revision: v.revision, entries: v.entries, faces: v.faces, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, is_default: v.isDefault });
-      return c.json({ resolved: true, shape: "uiViewState", ...v, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, is_default: v.isDefault });
+      await writeWal({ shape: "uiViewState", region: v.region, revision: v.revision, catalogId: v.catalogId, reads: v.reads, components: v.components, entries: v.entries, faces: v.faces, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, undo_of: v.undoOf, restore_of: v.restoreOf, is_default: v.isDefault, is_component_view: v.isComponentView === true });
+      emit("view", { id: v.id, region: v.region, revision: v.revision });
+      return c.json({ resolved: true, shape: "uiViewState", ...v, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, undo_of: v.undoOf, restore_of: v.restoreOf, is_default: v.isDefault, is_component_view: v.isComponentView === true });
     }
     case "surface_watch": {
       await syncViewsFromWal();

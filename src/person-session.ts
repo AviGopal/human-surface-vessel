@@ -18,6 +18,7 @@
 import { randomBytes } from "node:crypto";
 import { identityCredential, isNodeSelfCredential } from "./caller-credential.ts";
 import { IDENTITY_VESSEL_URL } from "./config.ts";
+import { getRenderPolicy } from "./store.ts";
 
 export const PERSON_COOKIE = "sf_person";
 /** Sessions held at once. A surface has a handful of people; the cap only bounds memory. */
@@ -25,12 +26,6 @@ const MAX_SESSIONS = 64;
 /** Failed sign-ins tolerated per window before refusing for the rest of it (identity limits too). */
 const LOGIN_FAILURES_PER_WINDOW = 5;
 const LOGIN_WINDOW_MS = 60_000;
-/**
- * How long a sign-in with a person's own key lasts before they sign in again. A key does not
- * expire on its own; this matches identity's session (900 s) so both ways of signing in end
- * alike. A behaviour constant, named as debt: it belongs in a shape the surface reads.
- */
-const KEY_SESSION_MS = 900_000;
 
 export interface PersonSession {
   /**
@@ -160,7 +155,7 @@ export async function signInWithKey(apiKey: string, now = Date.now()): Promise<L
   }
   const keyId = cred.keyId ?? null;
   if (!keyId) return { ok: false, status: 502, error: "identity did not say whose key this is" };
-  return { ok: true, session: { apiKey, userId: keyId, orgId: null, email: null, name: null, expiresAt: now + KEY_SESSION_MS } };
+  return { ok: true, session: { apiKey, userId: keyId, orgId: null, email: null, name: null, expiresAt: now + getRenderPolicy().sessionMs } };
 }
 
 /** Whether a person can sign in here with their own key: identity alone decides that. */

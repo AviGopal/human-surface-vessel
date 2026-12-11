@@ -1,28 +1,12 @@
-import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DISCOVERY_ENDPOINT, METABOB_API_KEY, VESSEL_ID } from "./config.ts";
 import { listQuestions } from "./store.ts";
-import { VIEW_REGIONS, currentView, type ViewEntry } from "./ui-views.ts";
+import { VIEW_REGIONS, currentView, type A2uiComponent, type ViewEntry, type ViewReads } from "./ui-views.ts";
+import { DIGEST_FILE, sourceDigest } from "../ui/source-digest.ts";
 
-const DIGEST_FILE = ".source-digest";
 const UI_DIR = resolve(import.meta.dir, "../ui");
 const DIST_DIGEST = join(UI_DIR, "dist", DIGEST_FILE);
-
-function sourceDigest(dir: string): string {
-  const h = createHash("sha256");
-  const walk = (d: string): void => {
-    if (!existsSync(d)) return;
-    for (const name of readdirSync(d).sort()) {
-      const full = join(d, name);
-      if (statSync(full).isDirectory()) walk(full);
-      else { h.update(full.slice(dir.length)); h.update(readFileSync(full)); }
-    }
-  };
-  walk(join(dir, "src"));
-  for (const f of ["index.html", "package.json"]) { const full = join(dir, f); if (existsSync(full)) h.update(readFileSync(full)); }
-  return h.digest("hex");
-}
 
 export interface BundleStatus {
   matches_source: boolean;
@@ -79,14 +63,14 @@ export interface UiViewReport {
   exposure: { total_rows: number; last_at: string | null; shown_ids_count: number; viewport: { width: number; height: number } | null };
   engagement: { person_outcomes: number; ui_answers: number; open_questions: number; open_person_waits: number };
   entry_reads: EntryReadMeasurement[];
-  views: Record<string, { id: string; revision: number; entries: readonly ViewEntry[]; faces: Readonly<Record<string, string>>; not_drawn: { id: string; refusal: string; detail: string } | null; written_by: string | null; written_at: number | null; is_default: boolean }>;
+  views: Record<string, { id: string; revision: number; catalogId: string; reads: ViewReads; components: readonly A2uiComponent[]; entries: readonly ViewEntry[]; faces: Readonly<Record<string, string>>; not_drawn: { id: string; refusal: string; detail: string } | null; written_by: string | null; written_at: number | null; is_default: boolean }>;
 }
 
 export function buildUiView(): UiViewReport {
   const views: UiViewReport["views"] = {};
   for (const region of VIEW_REGIONS) {
     const v = currentView(region);
-    views[region] = { id: v.id, revision: v.revision, entries: v.entries, faces: v.faces, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.revision > 0 ? v.writtenAt : null, is_default: v.isDefault };
+    views[region] = { id: v.id, revision: v.revision, catalogId: v.catalogId, reads: v.reads, components: v.components, entries: v.entries, faces: v.faces, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.revision > 0 ? v.writtenAt : null, is_default: v.isDefault };
   }
   return {
     surface: VESSEL_ID,

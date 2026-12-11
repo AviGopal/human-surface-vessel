@@ -1,45 +1,118 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { fetchSession, fetchView, signIn, signOut, submitAsk, type SessionState, type UiViewState } from "./api/client";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  answerQuestion,
+  fetchSession,
+  fetchView,
+  readBoxInput,
+  resetView,
+  signIn,
+  signOut,
+  submitAsk,
+  submitVerdict,
+  undoView,
+  type BoxContext,
+  type SessionState,
+  type UiViewState,
+} from "./api/client";
 import { Landing } from "./components/Landing";
+
+function contextTitle(ctx: BoxContext): string {
+  const prefix = ctx.kind === "question" ? "Question" : ctx.kind === "land" ? "Change" : ctx.kind === "outcome" ? "Outcome" : "Thread";
+  return `${prefix} · ${ctx.label}`;
+}
 
 export function Surface(): ReactNode {
   const [session, setSession] = useState<SessionState>({ signedIn: false });
   const [view, setView] = useState<UiViewState | undefined>();
   const [viewErr, setViewErr] = useState<string | null>(null);
-  const [ask, setAsk] = useState("");
-  const [aboutId, setAboutId] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [boxText, setBoxText] = useState("");
+  const [context, setContext] = useState<BoxContext | null>(null);
   const [keyInput, setKeyInput] = useState("");
-  const [status, setStatus] = useState<string | null>(null);
+  const [echo, setEcho] = useState<{ label: string; undoable?: boolean } | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const load = () => {
     void fetchSession().then(setSession);
-    void fetchView("landing").then((v) => { setView(v); setViewErr(null); }).catch((e) => setViewErr(String(e)));
+    void fetchView("landing")
+      .then((v) => { setView(v); setViewErr(null); setRefreshKey((k) => k + 1); })
+      .catch((e) => setViewErr(String(e)));
   };
+
   useEffect(() => {
     load();
-    const t = setInterval(load, 60_000);
-    return () => clearInterval(t);
-  }, []);
+    let es: EventSource | null = null;
+    if (typeof EventSource !== "undefined") {
+      es = new EventSource("/api/events");
+      const onEv = () => load();
+      es.addEventListener("view", onEv);
+      es.addEventListener("question", onEv);
+      es.addEventListener("policy", onEv);
+    }
+    const interval = view?.intervalMs ?? 30_000;
+    const t = setInterval(load, interval);
+    return () => {
+      clearInterval(t);
+      es?.close();
+    };
+  }, [view?.intervalMs]);
 
-  async function onAsk(e: FormEvent): Promise<void> {
-    e.preventDefault();
-    if (!ask.trim()) return;
-    const ok = await submitAsk(ask.trim(), aboutId ? [aboutId] : []);
-    if (ok) { setAsk(""); setAboutId(null); setStatus("Sent."); load(); } else setStatus("Sign in required to send.");
+  function onSelectContext(ctx: BoxContext, prefill?: string): void {
+    setContext(ctx);
+    if (prefill !== undefined) setBoxText(prefill);
+    inputRef.current?.focus();
   }
+
+  async function onSubmitBox(e: FormEvent): Promise<void> {
+    e.preventDefault();
+    const reading = readBoxInput(boxText, context);
+    if (reading.kind === "empty") return;
+    if (reading.kind === "unfinished") {
+      setEcho({ label: reading.echo });
+      return;
+    }
+    let ok = false;
+    if (reading.kind === "undo") ok = await undoView("landing");
+    else if (reading.kind === "default_view") ok = await resetView("landing");
+    else if (reading.kind === "answer") ok = await answerQuestion(reading.questionId, reading.answer);
+    else if (reading.kind === "verdict") ok = await submitVerdict(reading.judge, reading.row, reading.r);
+    else if (reading.kind === "followup") ok = await submitAsk(reading.text, reading.cites);
+    else if (reading.kind === "ask") ok = await submitAsk(reading.text, []);
+
+    if (ok) {
+      setBoxText("");
+      setContext(null);
+      setEcho({ label: `Read as: ${reading.echo}`, undoable: reading.kind === "default_view" });
+      load();
+    } else {
+      setEcho({ label: session.signedIn ? "Could not send." : "Sign in to send." });
+    }
+  }
+
   async function onSignIn(e: FormEvent): Promise<void> {
     e.preventDefault();
     const res = await signIn(keyInput);
-    if (res.ok) { setKeyInput(""); setStatus("Signed in."); load(); } else setStatus(res.error ?? "Sign-in failed.");
+    if (res.ok) { setKeyInput(""); setEcho({ label: "Signed in." }); load(); }
+    else setEcho({ label: res.error ?? "Sign-in failed." });
   }
 
   return (
     <main className="sf-shell">
       <header className="sf-top">
-        <form className="sf-ask" onSubmit={onAsk}>
-          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder={aboutId ? `Ask about ${aboutId.slice(0, 8)}…` : "Ask the substrate…"} />
-          <button type="submit">Ask</button>
-          {aboutId ? <button type="button" className="sf-btn-sm" onClick={() => setAboutId(null)}>Clear ref</button> : null}
+        <form className="sf-ask" onSubmit={onSubmitBox}>
+          {context ? (
+            <span className="sf-ctx-chip">
+              <span>{contextTitle(context)}</span>
+              <button type="button" className="sf-chip-x" aria-label="Clear context" onClick={() => setContext(null)}>×</button>
+            </span>
+          ) : null}
+          <input
+            ref={inputRef}
+            value={boxText}
+            onChange={(e) => setBoxText(e.target.value)}
+            placeholder={context ? "Reply in context…" : "Ask, answer, or grade…"}
+          />
+          <button type="submit">Send</button>
         </form>
         <div className="sf-auth">
           {session.signedIn ? (
@@ -52,8 +125,15 @@ export function Surface(): ReactNode {
           )}
         </div>
       </header>
-      {status ? <p className="sf-status">{status}</p> : null}
-      <Landing view={view} viewError={viewErr} signedIn={session.signedIn} onAskAbout={(id) => setAboutId(id)} />
+      {echo ? (
+        <div className="sf-status">
+          <span>{echo.label}</span>
+          {echo.undoable ? (
+            <button type="button" className="sf-btn-sm" onClick={() => void undoView("landing").then((ok) => { if (ok) { setEcho({ label: "Read as: Undo" }); load(); } })}>Undo</button>
+          ) : null}
+        </div>
+      ) : null}
+      <Landing view={view} viewError={viewErr} signedIn={session.signedIn} refreshKey={refreshKey} onSelectContext={onSelectContext} />
     </main>
   );
 }

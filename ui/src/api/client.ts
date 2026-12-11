@@ -1,4 +1,41 @@
 export interface SessionState { signedIn: boolean; keySignInAvailable?: boolean; name?: string; role?: string }
+
+export interface MarkBinding {
+  field: string;
+  states: Record<string, string>;
+  label?: string;
+  absent?: { state: string; label: string };
+}
+
+export interface PathBinding { path: string }
+
+export interface A2uiComponent {
+  id: string;
+  component: "Stack" | "Row" | "Card" | "Heading" | "Text" | "Mark" | "Fold" | "List" | "Link" | "PageFrame";
+  children?: string[];
+  text?: string | PathBinding;
+  words?: string[];
+  level?: 1 | 2 | 3;
+  gap?: "sm" | "md" | "lg";
+  open?: boolean;
+  summary?: string | PathBinding;
+  count?: PathBinding;
+  data?: PathBinding;
+  item?: string;
+  empty?: string;
+  hideWhenEmpty?: boolean;
+  show?: number;
+  newest?: boolean;
+  judge?: "outcome" | "land";
+  about?: boolean;
+  question?: boolean;
+  mark?: MarkBinding;
+  marks?: MarkBinding[];
+  pointer?: Record<string, unknown> & { type: string };
+  href?: string | PathBinding;
+  frameSource?: PathBinding;
+}
+
 export interface ViewEntry {
   pointer: Record<string, unknown> & { type: string };
   form: "fields" | "rows" | "questions";
@@ -9,16 +46,23 @@ export interface ViewEntry {
   empty?: string;
   note?: string;
   words?: string[];
+  marks?: MarkBinding[];
   thread?: ViewEntry | ViewEntry[];
   newest?: boolean;
   folded?: boolean;
+  hideWhenEmpty?: boolean;
   strip?: { hours: number };
   about?: boolean;
 }
+
 export interface UiViewState {
   id: string;
   region: string;
   revision: number;
+  catalogId?: string;
+  reads?: Record<string, Record<string, unknown> & { type: string }>;
+  components?: A2uiComponent[];
+  isComponentView?: boolean;
   above?: ViewEntry[];
   entries: ViewEntry[];
   faces: Record<string, string>;
@@ -27,6 +71,52 @@ export interface UiViewState {
   isDefault: boolean;
   drawsDefault: boolean;
   intervalMs: number;
+}
+
+export interface BoxContext {
+  kind: "question" | "outcome" | "land" | "about";
+  id: string;
+  label: string;
+  judge?: "outcome" | "land";
+  row?: Record<string, unknown>;
+  choices?: string[];
+}
+
+export type BoxReading =
+  | { kind: "empty" }
+  | { kind: "unfinished"; echo: string }
+  | { kind: "undo"; echo: string }
+  | { kind: "default_view"; echo: string; undoable: true }
+  | { kind: "answer"; questionId: string; answer: string; echo: string }
+  | { kind: "verdict"; judge: "outcome" | "land"; row: Record<string, unknown>; r: 0 | 1; echo: string }
+  | { kind: "followup"; text: string; cites: string[]; echo: string }
+  | { kind: "ask"; text: string; echo: string };
+
+const UNFINISHED_PREFIX_RE = /^(?:wrong|hard to read|issue|note|complaint|fix)\s*:\s*$/i;
+const YES_RE = /^(?:right|yes|that worked|worked|good|approved|approve|ok|lgtm)$/i;
+const NO_RE = /^(?:wrong|no|nope|rejected|reject|bad|broken|didn't work|did not work)$/i;
+const DECLINE_RE = /^(?:decline|declined|skip|pass|not now)$/i;
+const DEFAULT_VIEW_RE = /^(?:default view|default layout|reset layout|reset view)$/i;
+
+export function readBoxInput(rawText: string, context: BoxContext | null): BoxReading {
+  const text = rawText.trim();
+  if (!text) return { kind: "empty" };
+  if (UNFINISHED_PREFIX_RE.test(text)) return { kind: "unfinished", echo: "Keep typing" };
+  if (/^undo$/i.test(text)) return { kind: "undo", echo: "Undo" };
+  if (DEFAULT_VIEW_RE.test(text)) return { kind: "default_view", echo: "Default view", undoable: true };
+  if (context?.kind === "question") {
+    if (DECLINE_RE.test(text)) return { kind: "answer", questionId: context.id, answer: "declined", echo: "Declined" };
+    return { kind: "answer", questionId: context.id, answer: text, echo: "Answer" };
+  }
+  if ((context?.kind === "outcome" || context?.kind === "land") && context.judge && context.row) {
+    if (YES_RE.test(text)) return { kind: "verdict", judge: context.judge, row: context.row, r: 1, echo: "Verdict · right" };
+    if (NO_RE.test(text)) return { kind: "verdict", judge: context.judge, row: context.row, r: 0, echo: "Verdict · wrong" };
+    return { kind: "followup", text, cites: [context.id], echo: "Follow-up" };
+  }
+  if (context?.kind === "about") {
+    return { kind: "followup", text, cites: [context.id], echo: "Follow-up" };
+  }
+  return { kind: "ask", text, echo: "New ask" };
 }
 
 export async function fetchSession(): Promise<SessionState> {
@@ -68,4 +158,18 @@ export async function submitVerdict(kind: "outcome" | "land", row: Record<string
 export async function answerQuestion(questionId: string, answer: string): Promise<boolean> {
   const r = await fetch("/api/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pointer: { type: "human_input", question_id: questionId, answer } }) });
   return r.ok;
+}
+export async function undoView(region = "landing"): Promise<boolean> {
+  const r = await fetch("/api/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pointer: { type: "uiView_write", region, action: "undo" } }) });
+  return r.ok;
+}
+export async function resetView(region = "landing"): Promise<boolean> {
+  const r = await fetch("/api/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pointer: { type: "uiView_write", region, action: "default" } }) });
+  return r.ok;
+}
+export async function createPageFrame(source: string): Promise<string | null> {
+  const r = await fetch("/api/page-frame", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) });
+  if (!r.ok) return null;
+  const b = (await r.json().catch(() => null)) as { url?: string } | null;
+  return typeof b?.url === "string" ? b.url : null;
 }

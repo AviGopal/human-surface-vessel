@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { answerQuestion, resolvePointer, submitVerdict, type ViewEntry } from "../api/client";
+import { resolvePointer, type BoxContext, type ViewEntry } from "../api/client";
+import { renderMarks } from "./Primitives";
 
 type Row = Record<string, unknown>;
 
@@ -25,11 +26,24 @@ function rowText(row: Row, words?: string[]): string {
   return parts.length > 0 ? parts.join(" · ") : JSON.stringify(row).slice(0, 240);
 }
 
-function EntryBlock({ entry, parentRow, faces, signedIn, onAskAbout }: { entry: ViewEntry; parentRow?: Row; faces: Record<string, string>; signedIn: boolean; onAskAbout?: (id: string) => void }): ReactNode {
+function EntryBlock({
+  entry,
+  parentRow,
+  faces,
+  signedIn,
+  refreshKey,
+  onSelectContext,
+}: {
+  entry: ViewEntry;
+  parentRow?: Row;
+  faces: Record<string, string>;
+  signedIn: boolean;
+  refreshKey: number;
+  onSelectContext?: (ctx: BoxContext, prefill?: string) => void;
+}): ReactNode {
   const [rows, setRows] = useState<Row[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [reply, setReply] = useState<Record<string, string>>({});
-  const [graded, setGraded] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let live = true;
@@ -42,10 +56,14 @@ function EntryBlock({ entry, parentRow, faces, signedIn, onAskAbout }: { entry: 
         if (entry.show && list.length > entry.show) list = list.slice(-entry.show);
         if (entry.newest) list = [...list].reverse();
         setRows(list);
+        setLoaded(true);
+        setErr(null);
       })
-      .catch((e) => { if (live) setErr(String(e)); });
+      .catch((e) => { if (live) { setErr(String(e)); setLoaded(true); } });
     return () => { live = false; };
-  }, [JSON.stringify(entry.pointer), parentRow?.id]);
+  }, [JSON.stringify(entry.pointer), parentRow?.id, refreshKey]);
+
+  if (entry.hideWhenEmpty && loaded && rows.length === 0 && !err) return null;
 
   const title = entry.title ?? (entry.pointer.type === "record_read" ? String(entry.pointer.shape ?? "records") : entry.pointer.type);
   const threads = entry.thread ? (Array.isArray(entry.thread) ? entry.thread : [entry.thread]) : [];
@@ -58,33 +76,46 @@ function EntryBlock({ entry, parentRow, faces, signedIn, onAskAbout }: { entry: 
         const id = String(r.id ?? idx);
         const shape = String(r.shape ?? entry.pointer.shape ?? entry.pointer.type);
         const face = faces[String(r.role ?? "")] ?? "sans";
+        const text = rowText(r, entry.words);
+        const snippet = text.slice(0, 48);
+        const choices = Array.isArray(r.choices) ? r.choices.map(String) : undefined;
         return (
           <div key={id} className={`sf-row sf-face-${face}`} data-row={id} data-shape={shape} data-solicitation-id={entry.form === "questions" ? id : undefined}>
             <div className="sf-row-head">
-              <span className="sf-badge">{shape}</span>
+              {renderMarks(r, entry.marks)}
               {typeof r.t === "string" ? <span className="sf-time">{r.t.slice(11, 19)}</span> : null}
-              {entry.about && onAskAbout ? <button type="button" className="sf-btn-sm" onClick={() => onAskAbout(id)}>Ask about</button> : null}
-            </div>
-            <div className="sf-row-text">{rowText(r, entry.words)}</div>
-            {entry.form === "questions" && signedIn ? (
-              <div className="sf-q-reply">
-                <input value={reply[id] ?? ""} onChange={(e) => setReply({ ...reply, [id]: e.target.value })} placeholder="Answer…" />
-                <button type="button" onClick={() => { if (reply[id]?.trim()) void answerQuestion(id, reply[id].trim()); }}>Send</button>
-              </div>
-            ) : null}
-            {entry.judge && signedIn ? (
-              <div className="sf-judge">
-                {graded[id] ? <span className="sf-graded">{graded[id]}</span> : (
+              <div className="sf-actions">
+                {entry.form === "questions" && signedIn && onSelectContext ? (
+                  <button type="button" className="sf-btn-sm" onClick={() => onSelectContext({ kind: "question", id, label: snippet, choices, row: r })}>Reply</button>
+                ) : null}
+                {entry.about && onSelectContext ? (
+                  <button type="button" className="sf-btn-sm" onClick={() => onSelectContext({ kind: "about", id, label: snippet, row: r })}>Follow up</button>
+                ) : null}
+                {entry.judge && signedIn && onSelectContext ? (
                   <>
-                    <button type="button" className="sf-btn-ok" onClick={() => void submitVerdict(entry.judge!, r, 1).then((ok) => ok && setGraded({ ...graded, [id]: "Right" }))}>Right</button>
-                    <button type="button" className="sf-btn-no" onClick={() => void submitVerdict(entry.judge!, r, 0).then((ok) => ok && setGraded({ ...graded, [id]: "Wrong" }))}>Wrong</button>
+                    <button type="button" className="sf-btn-sm sf-btn-ok" onClick={() => onSelectContext({ kind: entry.judge!, id, label: snippet, judge: entry.judge, row: r }, "Right")}>Right</button>
+                    <button type="button" className="sf-btn-sm sf-btn-no" onClick={() => onSelectContext({ kind: entry.judge!, id, label: snippet, judge: entry.judge, row: r }, "Wrong")}>Wrong</button>
                   </>
-                )}
+                ) : null}
+              </div>
+            </div>
+            <div className="sf-row-text">{text}</div>
+            {choices && choices.length > 0 && signedIn && onSelectContext ? (
+              <div className="sf-choices">
+                {choices.map((ch) => (
+                  <button key={ch} type="button" className="sf-btn-sm" onClick={() => onSelectContext({ kind: "question", id, label: snippet, choices, row: r }, ch)}>{ch}</button>
+                ))}
               </div>
             ) : null}
+            <details className="sf-evidence">
+              <summary>Details</summary>
+              <pre className="sf-raw">{JSON.stringify({ id: r.id, writer: r.writer, seq: r.seq, t: r.t }, null, 2)}</pre>
+            </details>
             {threads.length > 0 ? (
               <div className="sf-thread">
-                {threads.map((t, ti) => <EntryBlock key={ti} entry={t} parentRow={r} faces={faces} signedIn={signedIn} />)}
+                {threads.map((t, ti) => (
+                  <EntryBlock key={ti} entry={t} parentRow={r} faces={faces} signedIn={signedIn} refreshKey={refreshKey} onSelectContext={onSelectContext} />
+                ))}
               </div>
             ) : null}
           </div>
@@ -109,6 +140,24 @@ function EntryBlock({ entry, parentRow, faces, signedIn, onAskAbout }: { entry: 
   );
 }
 
-export function Entries({ entries, faces, signedIn, onAskAbout }: { entries: ViewEntry[]; faces: Record<string, string>; signedIn: boolean; onAskAbout?: (id: string) => void }): ReactNode {
-  return <>{entries.map((e, i) => <EntryBlock key={`${e.title ?? i}-${i}`} entry={e} faces={faces} signedIn={signedIn} onAskAbout={onAskAbout} />)}</>;
+export function Entries({
+  entries,
+  faces,
+  signedIn,
+  refreshKey,
+  onSelectContext,
+}: {
+  entries: ViewEntry[];
+  faces: Record<string, string>;
+  signedIn: boolean;
+  refreshKey: number;
+  onSelectContext?: (ctx: BoxContext, prefill?: string) => void;
+}): ReactNode {
+  return (
+    <>
+      {entries.map((e, i) => (
+        <EntryBlock key={`${e.title ?? i}-${i}`} entry={e} faces={faces} signedIn={signedIn} refreshKey={refreshKey} onSelectContext={onSelectContext} />
+      ))}
+    </>
+  );
 }
