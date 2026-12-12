@@ -102,8 +102,9 @@ export const DEFAULT_VIEWS: Record<ViewRegion, { entries: readonly ViewEntry[]; 
         title: "Pending diffs", words: ["repo", "diff"], judge: "land", graded: LAND_GRADES, hideWhenEmpty: true,
       },
       {
-        pointer: { type: "record_read", shape: "world_changed" }, form: "rows", show: 8, newest: true, title: "Threads", words: ["what"], about: true,
-        marks: [{ field: "role", states: { person: "You", operator: "Operator", detector: "Horizon" } }],
+        pointer: { type: "record_read", shape: "world_changed", where: { role: "person" } }, form: "rows", show: 8, newest: true, title: "Threads", words: ["what"], about: true,
+        empty: "No threads yet — ask a question or describe a task above.",
+        marks: [{ field: "role", states: { person: "You", operator: "Operator" } }],
         thread: [
           { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "answer", where: { role: "described" } }, form: "rows", show: 1, newest: true, words: ["text"], judge: "outcome", graded: WALK_GRADES, hideWhenEmpty: true },
           { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "gitDiff", where: { role: "walk" } }, form: "rows", show: 1, newest: true, words: ["repo", "diff"], judge: "land", graded: LAND_GRADES, hideWhenEmpty: true },
@@ -111,14 +112,22 @@ export const DEFAULT_VIEWS: Record<ViewRegion, { entries: readonly ViewEntry[]; 
         ],
       },
       {
-        pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }, form: "rows", show: 8, newest: true,
+        pointer: { type: "record_read", shape: "world_changed", where: { role: "detector" } }, form: "rows", show: 6, newest: true, title: "Background watches", words: ["what"], about: true, folded: true,
+        marks: [{ field: "role", states: { detector: "Horizon" } }],
+        thread: [
+          { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "answer", where: { role: "described" } }, form: "rows", show: 1, newest: true, words: ["text"], judge: "outcome", graded: WALK_GRADES, hideWhenEmpty: true },
+          { pointer: { type: "record_read", root: ROW_BINDING, calls: "all", output: false }, form: "rows", show: 12, words: ["type", "state"], title: "Steps", folded: true, hideWhenEmpty: true },
+        ],
+      },
+      { pointer: { type: "record_read", shape: "request", where: { role: "described" } }, form: "rows", show: 10, newest: true, words: ["why", "none"], title: "Live planner trace", empty: "No planner decisions recorded yet." },
+      {
+        pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }, form: "rows", show: 12, newest: true,
         words: ["summary", "claim", "signature"],
         marks: [{ field: "severity", states: { critical: "Critical", high: "High", medium: "Open", low: "Low" } }],
         about: true, title: "Open problems",
       },
-      { pointer: { type: "record_read", shape: "request", where: { role: "described" } }, form: "rows", show: 12, newest: true, words: ["why", "none"], title: "Live planner trace", folded: true },
       { pointer: { type: "record_read", shape: "boundShape", latest_by: "shape_name" }, form: "rows", show: 12, newest: true, words: ["shape_name", "target", "description"], title: "Bound capabilities", folded: true },
-      { pointer: { type: "record_read", shape: "activity_template" }, form: "rows", show: 12, newest: true, words: ["id"], title: "Compiled habits", folded: true },
+      { pointer: { type: "record_read", shape: "activity_template" }, form: "rows", show: 12, newest: true, title: "Compiled habits", folded: true },
     ],
   },
 };
@@ -149,7 +158,7 @@ const TEST_ORIGIN_RE = /^(__test|test_probe|probe_)/i;
 const JSON_POINTER_RE = /^\/(?:[^~]|~0|~1)*$/;
 const SCRIPT_MARKUP_RE = /<\s*script\b|javascript:|on[a-z]+\s*=/i;
 const VIEW_WRITE_KEYS = new Set([
-  "type", "call_id", "input_refs", "selection_ref", "vessel_id", "target_vessel_id",
+  "type", "call_id", "input_refs", "selection_ref", "vessel_id", "target_vessel_id", "client_claim",
   "region", "variant", "catalogId", "reads", "components", "entries", "faces", "action",
 ]);
 

@@ -5,6 +5,7 @@ import {
   fetchView,
   readBoxInput,
   resetView,
+  resolvePointer,
   signIn,
   signOut,
   submitAsk,
@@ -30,6 +31,7 @@ export function Surface(): ReactNode {
   const [context, setContext] = useState<BoxContext | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [echo, setEcho] = useState<{ label: string; undoable?: boolean } | null>(null);
+  const [walkActive, setWalkActive] = useState<boolean | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const load = () => {
@@ -38,6 +40,18 @@ export function Surface(): ReactNode {
       .then((v) => { setView(v); setViewErr(null); setRefreshKey((k) => k + 1); })
       .catch((e) => setViewErr(String(e)));
   };
+
+  useEffect(() => {
+    let live = true;
+    void resolvePointer({ type: "vesselCapability", shape: "request" })
+      .then((res) => {
+        if (!live) return;
+        const c = (res && typeof res === "object" && "content" in res ? (res as { content?: { vessels?: unknown[]; found?: boolean } }).content : res) as { vessels?: unknown[]; found?: boolean } | null;
+        setWalkActive(Boolean(c && (c.found === true || (Array.isArray(c.vessels) && c.vessels.length > 0))));
+      })
+      .catch(() => { if (live) setWalkActive(null); });
+    return () => { live = false; };
+  }, []);
 
   useEffect(() => {
     load();
@@ -116,7 +130,7 @@ export function Surface(): ReactNode {
             ref={inputRef}
             value={boxText}
             onChange={(e) => setBoxText(e.target.value)}
-            placeholder={context ? "Reply in context…" : "Ask, answer, or grade…"}
+            placeholder={context ? "Reply in context…" : "Ask a question or describe a task…"}
           />
           <button type="submit">Send</button>
         </form>
@@ -131,6 +145,24 @@ export function Surface(): ReactNode {
           )}
         </div>
       </header>
+      {walkActive === false ? (
+        <div className="sf-banner sf-banner-warn">
+          <span>No planner/walk is active on this hub node — only local hub diagnostics appear here. Open your active walk node surface (e.g. http://127.0.0.1:18310) for live threads, planner trace, and pending diffs.</span>
+        </div>
+      ) : null}
+      {view && !view.drawsDefault ? (
+        <div className="sf-banner">
+          <span>Custom view active ({view.id}).</span>
+          <button
+            type="button"
+            className="sf-btn-sm"
+            onClick={() => void resetView("landing").then((ok) => {
+              if (ok) { setEcho({ label: "Reset to default view.", undoable: true }); load(); }
+              else setEcho({ label: session.signedIn ? "Could not reset view." : "Sign in to reset to default view." });
+            })}
+          >Reset to default view</button>
+        </div>
+      ) : null}
       {echo ? (
         <div className="sf-status">
           <span>{echo.label}</span>

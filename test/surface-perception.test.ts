@@ -222,3 +222,32 @@ test("[MUST-FAIL] surface_watch ignores retired, synthetic wh_, bookkeeping, and
   });
   expect(res.body.issues).toEqual(["unrepresented_shape:good_domain_shape(1)"]);
 });
+
+test("[MUST-FAIL] surface_watch flags entries bound solely to opaque id fields as walkable perception gaps", async () => {
+  clearViewsForTests();
+  applyViewWrite({
+    region: "landing",
+    entries: [
+      { pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }, form: "rows" },
+      { pointer: { type: "record_read", shape: "boundShape", latest_by: "shape_name" }, form: "rows", folded: true },
+      { pointer: { type: "record_read", shape: "activity_template" }, form: "rows", words: ["id"], folded: true },
+    ],
+  }, "test");
+  const written: Array<Record<string, unknown>> = [];
+  const fakeFetch = (async (url: string | URL) => {
+    if (String(url).endsWith("/")) return new Response('<script type="module" src="/assets/app.js"></script>', { status: 200, headers: { "content-security-policy": "default-src 'self'" } });
+    return new Response("console.log(1)", { status: 200 });
+  }) as unknown as typeof fetch;
+  const res = await runSurfaceWatch({ write: true }, {
+    fetchFn: fakeFetch,
+    bundleCheck: () => ({ matches_source: true, source_digest: "aaa", dist_digest: "aaa" }),
+    resolveFn: async (ptr) => {
+      if (ptr.type === "record_write") { written.push(ptr.row as Record<string, unknown>); return { ok: true, status: 200, body: { id: "w-id" } }; }
+      return { ok: true, status: 200, body: [] };
+    },
+  });
+  expect(res.body.ok).toBe(false);
+  expect(res.body.issues).toContain("opaque_id_only_entry:activity_template");
+  const g = written.find((r) => r.shape === "gap" && r.gap_id === SURFACE_GAP_ID);
+  expect(g?.walkable).toBe(true);
+});

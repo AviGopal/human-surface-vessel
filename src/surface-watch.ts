@@ -56,6 +56,12 @@ export async function runSurfaceWatch(
     }
   }
   for (const er of report.entry_reads) if (!er.ok) issues.push(`broken_entry_read:${er.shape}`);
+  for (const e of landing?.entries ?? []) {
+    if (Array.isArray(e.words) && e.words.length > 0 && e.words.every((w) => w === "id")) {
+      const sh = e.pointer.type === "record_read" ? String(e.pointer.shape ?? "record_read") : e.pointer.type;
+      issues.push(`opaque_id_only_entry:${sh}`);
+    }
+  }
 
   const [openGapsRes, boundRes, tplRes, allGapsRes, schemaRes] = await Promise.all([
     resolveFn({ type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }),
@@ -127,7 +133,7 @@ export async function runSurfaceWatch(
   const firstOpenSeq = Number(surfGaps.find((g) => g.status === "open" && Number(g.seq ?? 0) > lastClosedSeq)?.seq ?? prevGap?.seq ?? 0);
   const issueSig = (xs: unknown): string => Array.isArray(xs) ? xs.map((x) => String(x).replace(/\(\d+\)|_\d+_/g, "")).join("|") : "";
 
-  const PERCEPTUAL_PREFIXES = ["view_not_drawn:", "broken_entry_read:", "blind_open_gaps:", "unrepresented_shape:"];
+  const PERCEPTUAL_PREFIXES = ["view_not_drawn:", "broken_entry_read:", "blind_open_gaps:", "unrepresented_shape:", "opaque_id_only_entry:"];
   const hasPerceptualIssue = issues.some((iss) => PERCEPTUAL_PREFIXES.some((p) => iss.startsWith(p)));
 
   let action = "unchanged";

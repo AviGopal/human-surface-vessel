@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPageFrame, resolvePointer, type A2uiComponent, type BoxContext, type MarkBinding, type PathBinding } from "../api/client";
+import { formatRowSummary } from "../lib/formatRow";
 
 type Row = Record<string, unknown>;
 
@@ -55,9 +56,7 @@ export function renderMarks(row: Row, marks?: MarkBinding[]): ReactNode {
 }
 
 function rowSnippet(row: Row, words?: string[]): string {
-  const keys = words && words.length > 0 ? words : ["what", "text", "summary", "claim", "prompt", "shape_name", "signature", "id"];
-  const parts = keys.map((k) => row[k]).filter((v) => v !== undefined && v !== null && v !== "").map((v) => (typeof v === "string" ? v : JSON.stringify(v)));
-  return parts.length > 0 ? parts.join(" · ") : JSON.stringify(row).slice(0, 200);
+  return formatRowSummary(row, words).headline;
 }
 
 function PageFrameView({ source }: { source: string }): ReactNode {

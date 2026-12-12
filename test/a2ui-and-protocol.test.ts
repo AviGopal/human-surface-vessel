@@ -4,7 +4,10 @@ import { REGISTRATION_PAYLOAD } from "../src/discovery-registration.ts";
 import { app } from "../src/index.ts";
 import { applyRenderPolicyWrite, clearStoreForTests, DEFAULT_POLICY, getRenderPolicy } from "../src/store.ts";
 import { applyViewWrite, CATALOG_ID, clearViewsForTests, currentView, recordInvalidLoadedView, validateComponents } from "../src/ui-views.ts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { readBoxInput } from "../ui/src/api/client.ts";
+import { formatRowDetails, formatRowSummary } from "../ui/src/lib/formatRow.ts";
 import { resolveJsonPointer } from "../ui/src/components/Primitives.tsx";
 
 describe("A2UI v0.9 protocol, write checks, undo, session policy, and 9-shape inputs", () => {
@@ -166,5 +169,58 @@ describe("A2UI v0.9 protocol, write checks, undo, session policy, and 9-shape in
     });
     expect(crossSite.status).toBe(403);
     expect(await crossSite.json()).toEqual({ error: "foreign_origin_refused" });
+  });
+
+  test("[MUST-FAIL] formatRowSummary renders activity_template, request, gitDiff, and details legibly; styles enforce dark-OS contrast; client_claim is accepted", () => {
+    const tpl = formatRowSummary({
+      id: "f9f1725c33f15b98fd292028b91fd8a94ef3ff63dfbec88d6db1de9de39b6d0c",
+      shape: "activity_template",
+      sig: { in: ["gap"], out: ["gitWorktree"] },
+      calls: [{ shape: "git_worktree" }],
+      own_stats: { n: 4, rate: 0.75 },
+    }, ["id"]);
+    expect(tpl.headline).toBe("When gap → git_worktree ⇒ gitWorktree");
+    expect(tpl.subline).toBe("4 runs · 75% success");
+    expect(tpl.headline).not.toContain("f9f1725c");
+
+    const req = formatRowSummary({
+      shape: "request",
+      pointer: { type: "git_worktree", repo: "walk-vessel" },
+      why: "Create worktree to fix stall check",
+      producer: "google/gemini-3.8-flash",
+      root: "5faadf264eb4faa4",
+    });
+    expect(req.headline).toBe("Next: git_worktree — Create worktree to fix stall check");
+    expect(req.subline).toContain("google/gemini-3.8-flash");
+
+    const gd = formatRowSummary({
+      shape: "gitDiff",
+      repo: "human-surface-vessel",
+      tree: "abcdef1234567890",
+      diff: "+color: var(--fg);\n-old",
+    });
+    expect(gd.headline).toContain("human-surface-vessel");
+    expect(gd.diff).toBe("+color: var(--fg);\n-old");
+
+    const details = formatRowDetails({
+      id: "abc",
+      seq: 42,
+      sig: { in: ["gap"], out: ["gitWorktree"] },
+      input_refs: ["ref1", "ref2"],
+      uses: ["u1"],
+      diff: "+line",
+    }, true);
+    expect(details.sig).toEqual({ in: ["gap"], out: ["gitWorktree"] });
+    expect("input_refs" in details).toBe(false);
+    expect("uses" in details).toBe(false);
+    expect("diff" in details).toBe(false);
+
+    const css = readFileSync(resolve(import.meta.dir, "../ui/src/styles.css"), "utf8");
+    expect(css).toContain("color-scheme: light");
+    expect(css).toMatch(/button\s*\{[^}]*color:\s*var\(--fg\)/);
+
+    clearViewsForTests();
+    const withClaim = applyViewWrite({ region: "landing", action: "default", client_claim: "mcp" }, "operator");
+    expect(withClaim.ok).toBe(true);
   });
 });
