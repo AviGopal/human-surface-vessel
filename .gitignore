@@ -1,11 +1,11 @@
-node_modules/
+node_modules
 *.log
 
 # Container build debris — bun install cache when HOME is redirected into the repo.
 # Regenerable; 146MB of it. Never commit.
 .container-home/
 ui/.container-home/
-ui/node_modules/
+ui/node_modules
 # bun's per-checkout cache: it showed as the only status line in a node's clone,
 # which reads as uncommitted work to anything checking for a clean tree.
 .bun/

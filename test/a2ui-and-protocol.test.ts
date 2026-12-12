@@ -127,7 +127,19 @@ describe("A2UI v0.9 protocol, write checks, undo, session policy, and 9-shape in
     expect(readBoxInput("Seattle", { kind: "question", id: "q1", label: "City?" })).toEqual({ kind: "answer", questionId: "q1", answer: "Seattle", echo: "Answer" });
     expect(readBoxInput("skip", { kind: "question", id: "q1", label: "City?" })).toEqual({ kind: "answer", questionId: "q1", answer: "declined", echo: "Declined" });
     expect(readBoxInput("Right", { kind: "outcome", id: "a1", label: "Ans", judge: "outcome", row: { id: "a1" } }).kind).toBe("verdict");
+    expect(readBoxInput("Wrong: missing error check", { kind: "outcome", id: "a1", label: "Ans", judge: "outcome", row: { id: "a1" } })).toEqual({
+      kind: "verdict", judge: "outcome", row: { id: "a1" }, r: 0, why: "missing error check", followup: "missing error check", echo: "Verdict · wrong + follow-up",
+    });
+    expect(readBoxInput("Right, also add a test", { kind: "land", id: "d1", label: "Diff", judge: "land", row: { id: "d1", repo: "walk-vessel", tree: "a".repeat(40) } })).toEqual({
+      kind: "verdict", judge: "land", row: { id: "d1", repo: "walk-vessel", tree: "a".repeat(40) }, r: 1, why: "also add a test", followup: "also add a test", echo: "Verdict · right + follow-up",
+    });
     expect(readBoxInput("and Madrid?", { kind: "outcome", id: "a1", label: "Ans", judge: "outcome", row: { id: "a1" } })).toEqual({ kind: "followup", text: "and Madrid?", cites: ["a1"], echo: "Follow-up" });
+  });
+
+  test("[MUST-FAIL] UI dist bundle matches ui/src source digest when ui/src is present", async () => {
+    const { bundleStatus } = await import("../src/ui-view.ts");
+    const st = bundleStatus();
+    expect(st.matches_source).toBe(true);
   });
 
   test("[MUST-FAIL] refuseForeignOriginWrites allows mapped host-port same-origin writes and refuses cross-port and cross-site origins", async () => {

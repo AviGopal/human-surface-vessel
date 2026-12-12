@@ -98,6 +98,10 @@ export const DEFAULT_VIEWS: Record<ViewRegion, { entries: readonly ViewEntry[]; 
     entries: [
       { pointer: { type: "uiQuestion", open: true }, form: "questions", field: "questions", title: "Waiting on you", hideWhenEmpty: true },
       {
+        pointer: { type: "record_read", shape: "gitDiff", where: { role: "walk" } }, form: "rows", show: 6, newest: true,
+        title: "Pending diffs", words: ["repo", "diff"], judge: "land", graded: LAND_GRADES, hideWhenEmpty: true,
+      },
+      {
         pointer: { type: "record_read", shape: "world_changed" }, form: "rows", show: 8, newest: true, title: "Threads", words: ["what"], about: true,
         marks: [{ field: "role", states: { person: "You", operator: "Operator", detector: "Horizon" } }],
         thread: [
@@ -110,8 +114,9 @@ export const DEFAULT_VIEWS: Record<ViewRegion, { entries: readonly ViewEntry[]; 
         pointer: { type: "record_read", shape: "gap", latest_by: "gap_id", where: { status: "open" } }, form: "rows", show: 8, newest: true,
         words: ["summary", "claim", "signature"],
         marks: [{ field: "severity", states: { critical: "Critical", high: "High", medium: "Open", low: "Low" } }],
-        judge: "outcome", title: "Open problems",
+        about: true, title: "Open problems",
       },
+      { pointer: { type: "record_read", shape: "request", where: { role: "described" } }, form: "rows", show: 12, newest: true, words: ["why", "none"], title: "Live planner trace", folded: true },
       { pointer: { type: "record_read", shape: "boundShape", latest_by: "shape_name" }, form: "rows", show: 12, newest: true, words: ["shape_name", "target", "description"], title: "Bound capabilities", folded: true },
       { pointer: { type: "record_read", shape: "activity_template" }, form: "rows", show: 12, newest: true, words: ["id"], title: "Compiled habits", folded: true },
     ],

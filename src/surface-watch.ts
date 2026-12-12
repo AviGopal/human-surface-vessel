@@ -49,6 +49,12 @@ export async function runSurfaceWatch(
 
   const landing = report.views.landing;
   if (landing?.not_drawn) issues.push(`view_not_drawn:${landing.not_drawn.refusal}`);
+  if (landing?.reads && landing.components && Object.keys(landing.reads).length > 0 && landing.components.length > 0) {
+    const compJson = JSON.stringify(landing.components);
+    for (const key of Object.keys(landing.reads)) {
+      if (!compJson.includes(`/reads/${key}`)) issues.push(`unbound_view_read:${key}`);
+    }
+  }
   for (const er of report.entry_reads) if (!er.ok) issues.push(`broken_entry_read:${er.shape}`);
 
   const [openGapsRes, boundRes, tplRes, allGapsRes, schemaRes] = await Promise.all([

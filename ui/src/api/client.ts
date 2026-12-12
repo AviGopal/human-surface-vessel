@@ -88,13 +88,15 @@ export type BoxReading =
   | { kind: "undo"; echo: string }
   | { kind: "default_view"; echo: string; undoable: true }
   | { kind: "answer"; questionId: string; answer: string; echo: string }
-  | { kind: "verdict"; judge: "outcome" | "land"; row: Record<string, unknown>; r: 0 | 1; echo: string }
+  | { kind: "verdict"; judge: "outcome" | "land"; row: Record<string, unknown>; r: 0 | 1; why?: string; followup?: string; echo: string }
   | { kind: "followup"; text: string; cites: string[]; echo: string }
   | { kind: "ask"; text: string; echo: string };
 
 const UNFINISHED_PREFIX_RE = /^(?:wrong|hard to read|issue|note|complaint|fix)\s*:\s*$/i;
 const YES_RE = /^(?:right|yes|that worked|worked|good|approved|approve|ok|lgtm)$/i;
+const YES_WITH_NOTE_RE = /^(?:right|yes|approved|approve|good|lgtm)\s*[:,-]\s*(.+)$/i;
 const NO_RE = /^(?:wrong|no|nope|rejected|reject|bad|broken|didn't work|did not work)$/i;
+const NO_WITH_REASON_RE = /^(?:wrong|no|nope|rejected|reject|bad|broken|didn't work|did not work)\s*[:,-]\s*(.+)$/i;
 const DECLINE_RE = /^(?:decline|declined|skip|pass|not now)$/i;
 const DEFAULT_VIEW_RE = /^(?:default view|default layout|reset layout|reset view)$/i;
 
@@ -110,7 +112,17 @@ export function readBoxInput(rawText: string, context: BoxContext | null): BoxRe
   }
   if ((context?.kind === "outcome" || context?.kind === "land") && context.judge && context.row) {
     if (YES_RE.test(text)) return { kind: "verdict", judge: context.judge, row: context.row, r: 1, echo: "Verdict · right" };
+    const yesNote = YES_WITH_NOTE_RE.exec(text);
+    if (yesNote && yesNote[1]?.trim()) {
+      const note = yesNote[1].trim();
+      return { kind: "verdict", judge: context.judge, row: context.row, r: 1, why: note, followup: note, echo: "Verdict · right + follow-up" };
+    }
     if (NO_RE.test(text)) return { kind: "verdict", judge: context.judge, row: context.row, r: 0, echo: "Verdict · wrong" };
+    const noReason = NO_WITH_REASON_RE.exec(text);
+    if (noReason && noReason[1]?.trim()) {
+      const reason = noReason[1].trim();
+      return { kind: "verdict", judge: context.judge, row: context.row, r: 0, why: reason, followup: reason, echo: "Verdict · wrong + follow-up" };
+    }
     return { kind: "followup", text, cites: [context.id], echo: "Follow-up" };
   }
   if (context?.kind === "about") {
@@ -148,10 +160,11 @@ export async function submitAsk(what: string, cites: string[] = []): Promise<boo
   const r = await fetch("/api/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pointer: { type: "record_write", row: { shape: "world_changed", what, input_refs: cites } } }) });
   return r.ok;
 }
-export async function submitVerdict(kind: "outcome" | "land", row: Record<string, unknown>, rVal: 0 | 1): Promise<boolean> {
+export async function submitVerdict(kind: "outcome" | "land", row: Record<string, unknown>, rVal: 0 | 1, why?: string): Promise<boolean> {
+  const reason = typeof why === "string" && why.trim() ? why.trim() : (rVal === 1 ? "Approved on surface" : "Rejected on surface");
   const out = kind === "land"
-    ? { shape: "land_verdict", repo: row.repo, tree: row.tree, r: rVal, why: rVal === 1 ? "Approved on surface" : "Rejected on surface", input_refs: [String(row.id)] }
-    : { shape: "outcome", event_ref: String(row.id), r: rVal, evidence_refs: [String(row.id)], input_refs: [String(row.id)] };
+    ? { shape: "land_verdict", repo: row.repo, tree: row.tree, r: rVal, why: reason, input_refs: [String(row.id)] }
+    : { shape: "outcome", event_ref: String(row.id), r: rVal, ...(why?.trim() ? { why: why.trim() } : {}), evidence_refs: [String(row.id)], input_refs: [String(row.id)] };
   const r = await fetch("/api/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pointer: { type: "record_write", row: out } }) });
   return r.ok;
 }

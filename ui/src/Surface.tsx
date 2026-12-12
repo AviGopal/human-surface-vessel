@@ -75,7 +75,13 @@ export function Surface(): ReactNode {
     if (reading.kind === "undo") ok = await undoView("landing");
     else if (reading.kind === "default_view") ok = await resetView("landing");
     else if (reading.kind === "answer") ok = await answerQuestion(reading.questionId, reading.answer);
-    else if (reading.kind === "verdict") ok = await submitVerdict(reading.judge, reading.row, reading.r);
+    else if (reading.kind === "verdict") {
+      ok = await submitVerdict(reading.judge, reading.row, reading.r, reading.why);
+      if (ok && reading.followup) {
+        const refId = String(reading.row.id ?? context?.id ?? "");
+        await submitAsk(reading.followup, refId ? [refId] : []);
+      }
+    }
     else if (reading.kind === "followup") ok = await submitAsk(reading.text, reading.cites);
     else if (reading.kind === "ask") ok = await submitAsk(reading.text, []);
 
