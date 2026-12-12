@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { DISCOVERY_ENDPOINT, METABOB_API_KEY, VESSEL_ID } from "./config.ts";
 import { listQuestions } from "./store.ts";
 import { VIEW_REGIONS, currentView, type A2uiComponent, type ViewEntry, type ViewReads } from "./ui-views.ts";
-import { DIGEST_FILE, sourceDigest } from "../ui/source-digest.ts";
+import { DIGEST_FILE, sourceDigest } from "./source-digest.ts";
 
 const UI_DIR = resolve(import.meta.dir, "../ui");
 const DIST_DIGEST = join(UI_DIR, "dist", DIGEST_FILE);
@@ -17,7 +17,7 @@ export interface BundleStatus {
 export function bundleStatus(): BundleStatus {
   const dist = existsSync(DIST_DIGEST) ? readFileSync(DIST_DIGEST, "utf8").trim() : null;
   if (!existsSync(join(UI_DIR, "src")) && existsSync(join(UI_DIR, "dist", "index.html"))) {
-    const baked = dist && dist.length > 0 ? dist : sourceDigest(UI_DIR);
+    const baked = dist && dist.length > 0 ? dist : "baked";
     return { matches_source: true, source_digest: baked, dist_digest: baked };
   }
   const src = sourceDigest(UI_DIR);

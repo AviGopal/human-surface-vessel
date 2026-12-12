@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DISCOVERY_SHAPES } from "../src/config.ts";
 import { REGISTRATION_PAYLOAD } from "../src/discovery-registration.ts";
+import { app } from "../src/index.ts";
 import { applyRenderPolicyWrite, clearStoreForTests, DEFAULT_POLICY, getRenderPolicy } from "../src/store.ts";
 import { applyViewWrite, CATALOG_ID, clearViewsForTests, currentView, recordInvalidLoadedView, validateComponents } from "../src/ui-views.ts";
 import { readBoxInput } from "../ui/src/api/client.ts";
@@ -127,5 +128,31 @@ describe("A2UI v0.9 protocol, write checks, undo, session policy, and 9-shape in
     expect(readBoxInput("skip", { kind: "question", id: "q1", label: "City?" })).toEqual({ kind: "answer", questionId: "q1", answer: "declined", echo: "Declined" });
     expect(readBoxInput("Right", { kind: "outcome", id: "a1", label: "Ans", judge: "outcome", row: { id: "a1" } }).kind).toBe("verdict");
     expect(readBoxInput("and Madrid?", { kind: "outcome", id: "a1", label: "Ans", judge: "outcome", row: { id: "a1" } })).toEqual({ kind: "followup", text: "and Madrid?", cites: ["a1"], echo: "Follow-up" });
+  });
+
+  test("[MUST-FAIL] refuseForeignOriginWrites allows mapped host-port same-origin writes and refuses cross-port and cross-site origins", async () => {
+    const okRes = await app.request("http://127.0.0.1:18310/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Host: "127.0.0.1:18310", Origin: "http://127.0.0.1:18310" },
+      body: JSON.stringify({}),
+    });
+    expect(okRes.status).toBe(400);
+    expect(await okRes.json()).toEqual({ error: "key_required" });
+
+    const crossPort = await app.request("http://127.0.0.1:18310/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Host: "127.0.0.1:18310", Origin: "http://127.0.0.1:3000" },
+      body: JSON.stringify({}),
+    });
+    expect(crossPort.status).toBe(403);
+    expect(await crossPort.json()).toEqual({ error: "foreign_origin_refused" });
+
+    const crossSite = await app.request("http://127.0.0.1:18310/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Host: "127.0.0.1:18310", Origin: "https://evil.example" },
+      body: JSON.stringify({}),
+    });
+    expect(crossSite.status).toBe(403);
+    expect(await crossSite.json()).toEqual({ error: "foreign_origin_refused" });
   });
 });

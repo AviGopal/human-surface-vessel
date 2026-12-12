@@ -12,22 +12,35 @@ import { syncViewsFromWal } from "./impulses.ts";
 export const proxyRouter = new Hono();
 
 export function cookieSecure(c: Context): boolean { return arrivedOverTls(c.req.url, c.req.header("x-forwarded-proto"), remoteOf(c)); }
-export function isOwnOrigin(origin: string, _host?: string): boolean {
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+export function isOwnOrigin(origin: string, reqUrlOrHost?: string): boolean {
   const pub = publicOrigin();
   if (pub && origin === pub) return true;
   try {
     const u = new URL(origin);
-    return (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === HOST) && (u.port === "" || u.port === String(PORT));
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    let reqHost = "";
+    if (reqUrlOrHost) {
+      try {
+        reqHost = reqUrlOrHost.includes("://") ? new URL(reqUrlOrHost).host : reqUrlOrHost.trim();
+      } catch {
+        reqHost = "";
+      }
+    }
+    const isLocal = LOOPBACK_HOSTS.has(u.hostname) || u.hostname === HOST;
+    if (isLocal && (u.port === "" || u.port === String(PORT))) return true;
+    if (reqHost && u.host.toLowerCase() === reqHost.toLowerCase() && (isLocal || !pub)) return true;
+    return false;
   } catch { return false; }
 }
 export function corsHeaders(c: Context): Record<string, string> {
   const origin = c.req.header("origin");
-  return origin && isOwnOrigin(origin) ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {};
+  return origin && isOwnOrigin(origin, c.req.header("host") ?? c.req.url) ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {};
 }
 export const refuseForeignOriginWrites: MiddlewareHandler = async (c, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
     const origin = c.req.header("origin");
-    if (origin && !isOwnOrigin(origin)) return c.json({ error: "foreign_origin_refused" }, 403);
+    if (origin && !isOwnOrigin(origin, c.req.header("host") ?? c.req.url)) return c.json({ error: "foreign_origin_refused" }, 403);
   }
   await next();
 };
