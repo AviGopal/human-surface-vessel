@@ -78,8 +78,10 @@ export async function signedInCookie(userId = "user:person-a", name: string | nu
 // writes a view calls this before and after, and the next file draws each region's default.
 /** Remove the views file and forget its cache. */
 export async function forgetViews(): Promise<void> {
-  (await import("../src/ui-views.ts")).resetViewsForTest();
-  (await import("../src/routes/impulses.ts")).resetWalSyncForTest();
+  const uiViews = (await import("../src/ui-views.ts")) as { resetViewsForTest?: () => void };
+  uiViews.resetViewsForTest?.();
+  const impulses = (await import("../src/routes/impulses.ts")) as { resetWalSyncForTest?: () => void };
+  impulses.resetWalSyncForTest?.();
 }
 
 // REACT IS DRAINED BEFORE THE DOM GOES. A UI test renders React roots into happy-dom and unregisters happy-dom in its

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { resolvePointer, submitAsk, submitVerdict, type BoxContext, type ViewEntry } from "../api/client";
+import { resolvePointer, submitVerdict, type BoxContext, type ViewEntry } from "../api/client";
 import { formatRowDetails, formatRowSummary } from "../lib/formatRow";
 import { renderMarks } from "./Primitives";
 
@@ -105,7 +105,6 @@ function EntryBlock({
     const reason = rejectReason.trim();
     setVerdicts((v) => ({ ...v, [id]: "busy" }));
     const ok = await submitVerdict(entry.judge, r, 0, reason || undefined);
-    if (ok && reason) await submitAsk(reason, [id]);
     if (ok) {
       setVerdicts((v) => ({ ...v, [id]: "rejected" }));
       setRejectingId(null);
@@ -126,6 +125,12 @@ function EntryBlock({
     const verdict = verdicts[id];
     const okLabel = entry.judge === "land" ? "Approve & land" : "Helpful";
     const noLabel = entry.judge === "land" ? "Reject…" : "Wrong…";
+    const landCheckFailed = entry.judge === "land" && (
+      r.truncated === true ||
+      ((r.typecheck as { ran?: unknown; passed?: unknown } | undefined)?.ran === true && (r.typecheck as { passed?: unknown }).passed === false) ||
+      ((r.suite as { ran?: unknown; passed?: unknown } | undefined)?.ran === true && (r.suite as { passed?: unknown }).passed === false) ||
+      ((r.check as { ran?: unknown; passed?: unknown } | undefined)?.ran === true && (r.check as { passed?: unknown }).passed === false)
+    );
 
     return (
       <div key={id} className={`sf-row sf-face-${face}`} data-row={id} data-shape={shape} data-solicitation-id={entry.form === "questions" ? id : undefined}>
@@ -147,7 +152,7 @@ function EntryBlock({
                 <span className="sf-verdict-pill sf-verdict-no">✗ Rejected</span>
               ) : (
                 <>
-                  <button type="button" className="sf-btn-sm sf-btn-ok" disabled={verdict === "busy"} onClick={() => void onQuickApprove(r, id)}>{okLabel}</button>
+                  <button type="button" className="sf-btn-sm sf-btn-ok" disabled={verdict === "busy" || landCheckFailed} title={landCheckFailed ? "Cannot approve: diff is truncated or failed typecheck/suite/check" : undefined} onClick={() => void onQuickApprove(r, id)}>{okLabel}</button>
                   <button type="button" className="sf-btn-sm sf-btn-no" disabled={verdict === "busy"} onClick={() => {
                     if (!signedIn) { setJudgeHint("Sign in (top right) to approve or reject."); return; }
                     setRejectingId(rejectingId === id ? null : id);

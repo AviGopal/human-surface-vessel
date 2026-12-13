@@ -76,8 +76,8 @@ export const VERDICT_READERS: readonly VerdictReader[] = [
   { judge: "land", shape: "gitDiff", read_by: "git_land", needs: { role: "walk" }, after: "record" },
 ];
 
-const WALK_GRADES: GradedRead = { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "outcome", where: { role: "described" } } };
-const LAND_GRADES: GradedRead = { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "land_verdict", where: { role: "described" } } };
+const WALK_GRADES: GradedRead = { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "outcome" } };
+const LAND_GRADES: GradedRead = { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "land_verdict" } };
 
 const CHANGES_WAITING: ViewEntry = {
   pointer: { type: "record_read", shape: "person_wait" },
@@ -106,7 +106,7 @@ export const DEFAULT_VIEWS: Record<ViewRegion, { entries: readonly ViewEntry[]; 
         empty: "No threads yet — ask a question or describe a task above.",
         marks: [{ field: "role", states: { person: "You", operator: "Operator" } }],
         thread: [
-          { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "answer", where: { role: "described" } }, form: "rows", show: 1, newest: true, words: ["text"], judge: "outcome", graded: WALK_GRADES, hideWhenEmpty: true },
+          { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "answer", where: { role: "described" } }, form: "rows", show: 1, newest: true, words: ["text"], judge: "outcome", graded: WALK_GRADES, about: true, hideWhenEmpty: true },
           { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "gitDiff", where: { role: "walk" } }, form: "rows", show: 1, newest: true, words: ["repo", "diff"], judge: "land", graded: LAND_GRADES, hideWhenEmpty: true },
           { pointer: { type: "record_read", root: ROW_BINDING, calls: "all", output: false }, form: "rows", show: 12, words: ["type", "state"], title: "Steps", folded: true, hideWhenEmpty: true },
         ],
@@ -115,7 +115,7 @@ export const DEFAULT_VIEWS: Record<ViewRegion, { entries: readonly ViewEntry[]; 
         pointer: { type: "record_read", shape: "world_changed", where: { role: "detector" } }, form: "rows", show: 6, newest: true, title: "Background watches", words: ["what"], about: true, folded: true,
         marks: [{ field: "role", states: { detector: "Horizon" } }],
         thread: [
-          { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "answer", where: { role: "described" } }, form: "rows", show: 1, newest: true, words: ["text"], judge: "outcome", graded: WALK_GRADES, hideWhenEmpty: true },
+          { pointer: { type: "record_read", refs_to: ROW_BINDING, shape: "answer", where: { role: "described" } }, form: "rows", show: 1, newest: true, words: ["text"], judge: "outcome", graded: WALK_GRADES, about: true, hideWhenEmpty: true },
           { pointer: { type: "record_read", root: ROW_BINDING, calls: "all", output: false }, form: "rows", show: 12, words: ["type", "state"], title: "Steps", folded: true, hideWhenEmpty: true },
         ],
       },
@@ -273,7 +273,7 @@ export function readsToSummaryEntries(reads: ViewReads, components: readonly A2u
 }
 
 export function validateEntries(raw: unknown): { ok: true; entries: ViewEntry[] } | { ok: false; refusal: string; detail: string } {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 8) return { ok: false, refusal: "entries", detail: "entries must be an array of 1 to 8 items" };
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 16) return { ok: false, refusal: "entries", detail: "entries must be an array of 1 to 16 items" };
   for (let i = 0; i < raw.length; i++) {
     const e = raw[i] as Record<string, unknown> | null;
     if (!e || typeof e !== "object" || Array.isArray(e)) return { ok: false, refusal: "entry", detail: `entries[${i}] must be an object` };

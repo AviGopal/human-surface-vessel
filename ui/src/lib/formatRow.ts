@@ -63,7 +63,19 @@ export function formatRowSummary(row: Record<string, unknown>, words?: string[])
     const repo = typeof row.repo === "string" && row.repo ? row.repo : "repository";
     const msg = typeof row.message === "string" && row.message.trim() ? row.message.trim() : "Proposed code change";
     const tree = typeof row.tree === "string" && row.tree ? `tree ${row.tree.slice(0, 8)}` : "";
-    const subParts = [tree, row.truncated === true ? "diff summarized" : ""].filter(Boolean);
+    const badge = (label: string, obj: unknown): string => {
+      if (!obj || typeof obj !== "object") return "";
+      const o = obj as { ran?: unknown; passed?: unknown };
+      if (o.ran !== true) return "";
+      return o.passed === true ? `${label} ✓` : `${label} ✗`;
+    };
+    const subParts = [
+      tree,
+      badge("typecheck", row.typecheck),
+      badge("suite", row.suite),
+      badge("check", row.check),
+      row.truncated === true ? "diff summarized" : "",
+    ].filter(Boolean);
     return {
       headline: `${repo} — ${msg}`,
       subline: subParts.length > 0 ? subParts.join(" · ") : undefined,

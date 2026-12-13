@@ -77,10 +77,19 @@ export async function runSurfaceWatch(
     issues.push(`blind_open_gaps:wal_has_${openGaps.length}_but_view_draws_0`);
   }
 
-  const drawnShapes = new Set([
-    ...(landing?.entries.map((e) => (e.pointer.type === "record_read" ? String(e.pointer.shape ?? "") : e.pointer.type)) ?? []),
-    ...Object.values(landing?.reads ?? {}).map((p) => (p.type === "record_read" ? String(p.shape ?? "") : p.type)),
-  ]);
+  const drawnShapes = new Set<string>();
+  const collectEntryShapes = (entries: ReadonlyArray<{ pointer: Record<string, unknown>; thread?: unknown }> | undefined): void => {
+    for (const e of entries ?? []) {
+      const sh = e.pointer.type === "record_read" ? String(e.pointer.shape ?? "") : String(e.pointer.type ?? "");
+      if (sh) drawnShapes.add(sh);
+      if (e.thread) collectEntryShapes(Array.isArray(e.thread) ? e.thread : [e.thread as { pointer: Record<string, unknown>; thread?: unknown }]);
+    }
+  };
+  collectEntryShapes(landing?.entries);
+  for (const p of Object.values(landing?.reads ?? {})) {
+    const sh = p.type === "record_read" ? String(p.shape ?? "") : String(p.type ?? "");
+    if (sh) drawnShapes.add(sh);
+  }
   const boundRows = unwrapRows(boundRes.body);
   const learnedTemplates = unwrapRows(tplRes.body).filter((t) => Array.isArray((t.sig as { in?: unknown } | undefined)?.in) && ((t.sig as { in: unknown[] }).in.length > 0));
   if (boundRows.length > 0 && !drawnShapes.has("boundShape")) issues.push(`unrepresented_shape:boundShape(${boundRows.length})`);
@@ -147,13 +156,26 @@ export async function runSurfaceWatch(
     }, resolveFn);
     if (ok) action = prevGap?.status === "open" ? "updated" : "opened";
   } else if (issues.length === 0 && doWrite && prevGap?.status === "open") {
-    const selRes = prevGap.id
-      ? await resolveFn({ type: "record_read", shape: "selection", where: { root: String(prevGap.id) } })
-      : await resolveFn({ type: "record_read", shape: "selection", where: { a: "call/uiView_write" } });
-    const viewSel = unwrapRows(selRes.body)
-      .filter((s) => Number(s.seq ?? 0) > firstOpenSeq)
-      .sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0))
-      .at(-1);
+    const epGapIds = surfGaps
+      .filter((g) => g.status === "open" && Number(g.seq ?? 0) >= firstOpenSeq && typeof g.id === "string" && g.id !== "")
+      .map((g) => String(g.id));
+    const [selBatches, failRes] = await Promise.all([
+      epGapIds.length > 0
+        ? Promise.all(epGapIds.map((gid) => resolveFn({ type: "record_read", shape: "selection", where: { root: gid } })))
+        : Promise.all([resolveFn({ type: "record_read", shape: "selection", where: { a: "call/uiView_write" } })]),
+      resolveFn({ type: "record_read", shape: "failure", after_seq: firstOpenSeq }),
+    ]);
+    const failedSels = new Set(
+      unwrapRows(failRes.body)
+        .filter((f) => f.role === "walk" && f.kind !== "skip" && typeof f.selection_ref === "string")
+        .map((f) => String(f.selection_ref)),
+    );
+    const allEpSels = selBatches
+      .flatMap((res) => unwrapRows(res.body))
+      .filter((s) => Number(s.seq ?? 0) > firstOpenSeq && !failedSels.has(String(s.id ?? "")))
+      .sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0));
+    const isMutatingCall = (a: unknown): boolean => typeof a === "string" && (a.startsWith("call/") || a.startsWith("run/"));
+    const viewSel = allEpSels.filter((s) => isMutatingCall(s.a)).at(-1) ?? allEpSels.at(-1);
     if (viewSel?.id) {
       await writeDetectorRow({
         shape: "gapObservation", gap_id: SURFACE_GAP_ID, operational_verified: true,
