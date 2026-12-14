@@ -161,7 +161,11 @@ impulsesRouter.post("/resolve", requireCaller("/v2/impulses/resolve"), async (c)
       const res = applyViewWrite(pointer, caller?.label ?? VESSEL_ID);
       if (!res.ok) return c.json({ error: res.detail, refusal: res.refusal }, res.status as 422);
       const v = res.view;
-      await writeWal({ shape: "uiViewState", region: v.region, revision: v.revision, catalogId: v.catalogId, reads: v.reads, components: v.components, entries: v.entries, faces: v.faces, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, undo_of: v.undoOf, restore_of: v.restoreOf, is_default: v.isDefault, is_component_view: v.isComponentView === true });
+      const selRef = typeof pointer.selection_ref === "string" && pointer.selection_ref ? pointer.selection_ref : undefined;
+      const inputRefs = Array.isArray(pointer.input_refs)
+        ? [...new Set(pointer.input_refs.filter((x): x is string => typeof x === "string" && x.length > 0))]
+        : undefined;
+      await writeWal({ shape: "uiViewState", region: v.region, revision: v.revision, catalogId: v.catalogId, reads: v.reads, components: v.components, entries: v.entries, faces: v.faces, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, undo_of: v.undoOf, restore_of: v.restoreOf, is_default: v.isDefault, is_component_view: v.isComponentView === true, ...(selRef ? { selection_ref: selRef } : {}), ...(inputRefs && inputRefs.length > 0 ? { input_refs: inputRefs } : {}) });
       emit("view", { id: v.id, region: v.region, revision: v.revision });
       return c.json({ resolved: true, shape: "uiViewState", ...v, not_drawn: v.notDrawn, written_by: v.writtenBy, written_at: v.writtenAt, undo_of: v.undoOf, restore_of: v.restoreOf, is_default: v.isDefault, is_component_view: v.isComponentView === true });
     }

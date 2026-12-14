@@ -26,9 +26,11 @@ export function shownOn(root: ParentNode, viewport: Rect): Shown[] {
 export function shownRow(shown: readonly Shown[], win: Window, at: Date, presentation: string | null): Record<string, unknown> {
   const mod = Array.from(win.document.querySelectorAll<HTMLScriptElement>("script[src]")).find((s) => s.type === "module");
   const bundle = mod?.src ? mod.src.split("/").pop() ?? null : null;
+  const input_refs = [...new Set(shown.map((s) => s.id).filter((id) => typeof id === "string" && id.length > 0))];
   return {
     shape: "exposure",
     shown: shown.map((s) => ({ id: s.id, shape: s.shape })),
+    input_refs,
     at: at.toISOString(),
     viewport: win.innerWidth > 0 && win.innerHeight > 0 ? { width: win.innerWidth, height: win.innerHeight } : null,
     renderer_bundle: bundle,
