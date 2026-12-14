@@ -274,14 +274,34 @@ export function readsToSummaryEntries(reads: ViewReads, components: readonly A2u
 
 export function validateEntries(raw: unknown): { ok: true; entries: ViewEntry[] } | { ok: false; refusal: string; detail: string } {
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 16) return { ok: false, refusal: "entries", detail: "entries must be an array of 1 to 16 items" };
-  for (let i = 0; i < raw.length; i++) {
-    const e = raw[i] as Record<string, unknown> | null;
-    if (!e || typeof e !== "object" || Array.isArray(e)) return { ok: false, refusal: "entry", detail: `entries[${i}] must be an object` };
+  const checkEntry = (item: unknown, path: string): { ok: false; refusal: string; detail: string } | null => {
+    const e = item as Record<string, unknown> | null;
+    if (!e || typeof e !== "object" || Array.isArray(e)) return { ok: false, refusal: "entry", detail: `${path} must be an object` };
     const p = e.pointer as Record<string, unknown> | null;
     if (!p || typeof p !== "object" || Array.isArray(p) || typeof p.type !== "string" || !ALLOWED_READS.has(p.type)) {
-      return { ok: false, refusal: "pointer", detail: `entries[${i}].pointer.type must be one of ${VIEW_READS.join(", ")}` };
+      return { ok: false, refusal: "pointer", detail: `${path}.pointer.type must be one of ${VIEW_READS.join(", ")}` };
     }
-    if (typeof e.form !== "string" || !ALLOWED_FORMS.has(e.form)) return { ok: false, refusal: "form", detail: `entries[${i}].form must be one of ${ENTRY_FORMS.join(", ")}` };
+    if (typeof e.form !== "string" || !ALLOWED_FORMS.has(e.form)) return { ok: false, refusal: "form", detail: `${path}.form must be one of ${ENTRY_FORMS.join(", ")}` };
+    if (e.judge !== undefined) {
+      const j = String(e.judge);
+      const allowed = VERDICT_READERS.filter((r) => r.judge === j).map((r) => r.shape);
+      const sh = p.type === "record_read" ? String(p.shape ?? "") : "";
+      if (allowed.length === 0 || !allowed.includes(sh)) {
+        return { ok: false, refusal: "judge", detail: `${path}.judge '${j}' is only read on shape ${allowed.length > 0 ? allowed.join(" or ") : "none"}, not '${sh || p.type}'` };
+      }
+    }
+    if (e.thread !== undefined) {
+      const ths = Array.isArray(e.thread) ? e.thread : [e.thread];
+      for (let ti = 0; ti < ths.length; ti++) {
+        const bad = checkEntry(ths[ti], `${path}.thread[${ti}]`);
+        if (bad) return bad;
+      }
+    }
+    return null;
+  };
+  for (let i = 0; i < raw.length; i++) {
+    const bad = checkEntry(raw[i], `entries[${i}]`);
+    if (bad) return bad;
   }
   return { ok: true, entries: raw as ViewEntry[] };
 }
@@ -455,7 +475,7 @@ export function applyViewWrite(body: Record<string, unknown>, writtenBy: string 
 
   const faces = body.faces && typeof body.faces === "object" && !Array.isArray(body.faces) ? { ...DEFAULT_FACES, ...(body.faces as Faces) } : cur.faces;
 
-  if (body.components !== undefined) {
+  if (body.components !== undefined && body.entries === undefined) {
     if (body.catalogId !== undefined && body.catalogId !== CATALOG_ID) {
       return { ok: false, status: 422, refusal: "catalogId", detail: `catalogId must be '${CATALOG_ID}'` };
     }

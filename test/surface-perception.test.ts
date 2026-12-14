@@ -251,3 +251,27 @@ test("[MUST-FAIL] surface_watch flags entries bound solely to opaque id fields a
   const g = written.find((r) => r.shape === "gap" && r.gap_id === SURFACE_GAP_ID);
   expect(g?.walkable).toBe(true);
 });
+
+test("[MUST-FAIL] applyViewWrite preserves entries when dual entries+components are sent and rejects invalid judge readers", () => {
+  clearViewsForTests();
+  const dual = applyViewWrite({
+    region: "landing",
+    entries: [
+      {
+        pointer: { type: "record_read", shape: "world_changed" },
+        form: "rows",
+        thread: { pointer: { type: "record_read", shape: "answer", refs_to: "$row" }, form: "rows", judge: "outcome" },
+      },
+    ],
+    components: [{ id: "root", component: { Column: { children: { explicitList: [] } } } }],
+  } as any, "test");
+  expect(dual.ok).toBe(true);
+  expect(currentView("landing").entries.length).toBe(1);
+  expect((currentView("landing").entries[0] as any)?.thread?.pointer?.refs_to).toBe("$row");
+
+  const badJudge = applyViewWrite({
+    region: "landing",
+    entries: [{ pointer: { type: "record_read", shape: "world_changed" }, form: "rows", judge: "outcome" }],
+  } as any, "test");
+  expect(badJudge.ok).toBe(false);
+});
