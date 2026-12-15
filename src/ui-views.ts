@@ -543,9 +543,13 @@ export function viewShapeDescriptions(): Record<string, string> {
   };
 }
 export function viewShapeInputs(): Record<string, unknown> {
+  const personOrGap = [{ role: "person" }, { role: "owner" }, { shape: "gap" }];
+  const watchScope = [{ shape: "arm" }, { shape: "gap" }, { role: "owner" }];
   return {
     uiQuestion_write: {
       type: "object", required: ["prompt"],
+      "x-mutates": true,
+      "x-requires-any": personOrGap,
       properties: {
         id: { type: "string", minLength: 1 },
         prompt: { type: "string", minLength: 1 },
@@ -554,6 +558,9 @@ export function viewShapeInputs(): Record<string, unknown> {
     },
     uiQuestion: {
       type: "object",
+      "x-pure-read": true,
+      "x-introspection": true,
+      "x-requires-any": personOrGap,
       properties: {
         id: { type: "string" },
         question_id: { type: "string" },
@@ -562,14 +569,18 @@ export function viewShapeInputs(): Record<string, unknown> {
     },
     human_input: {
       type: "object", required: ["question_id", "answer"],
+      "x-mutates": true,
+      "x-requires-any": personOrGap,
       properties: {
         question_id: { type: "string", minLength: 1 },
         answer: { type: "string" },
       },
     },
-    renderPolicy: { type: "object", properties: {} },
+    renderPolicy: { type: "object", "x-pure-read": true, "x-introspection": true, "x-requires-any": personOrGap, properties: {} },
     renderPolicy_write: {
       type: "object",
+      "x-mutates": true,
+      "x-requires-any": personOrGap,
       properties: {
         action: { type: "string", enum: ["undo", "default"] },
         policy: { type: "object" },
@@ -580,6 +591,8 @@ export function viewShapeInputs(): Record<string, unknown> {
     },
     uiView_write: {
       type: "object", required: ["region"],
+      "x-mutates": true,
+      "x-requires-any": personOrGap,
       properties: {
         region: { type: "string", enum: [...VIEW_REGIONS] },
         action: { type: "string", enum: ["default", "undo"] },
@@ -590,8 +603,8 @@ export function viewShapeInputs(): Record<string, unknown> {
         faces: { type: "object" },
       },
     },
-    "human_surface:ui_view": { type: "object", properties: {} },
-    uiViewState: { type: "object", properties: { region: { type: "string", enum: [...VIEW_REGIONS] } } },
-    surface_watch: { type: "object", properties: { write: { type: "boolean" } } },
+    "human_surface:ui_view": { type: "object", "x-pure-read": true, "x-introspection": true, "x-requires-any": personOrGap, properties: {} },
+    uiViewState: { type: "object", "x-pure-read": true, "x-introspection": true, "x-requires-any": personOrGap, properties: { region: { type: "string", enum: [...VIEW_REGIONS] } } },
+    surface_watch: { type: "object", "x-introspection": true, "x-mutates": true, "x-requires-any": watchScope, properties: { write: { type: "boolean" } } },
   };
 }
