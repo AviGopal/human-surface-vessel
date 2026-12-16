@@ -102,6 +102,7 @@ export async function runSurfaceWatch(
     "outcome", "due", "attempt_explanation", "interpolate", "llm_completion",
   ]);
   const SYNTH_BENCH_RE = /^(?:wh|z)_[0-9a-f]{8}_/;
+  const INTERMEDIATE_DESC_RE = /^(?:target_inspect|activity_template)_/;
   const VALID_DESC_TARGET_RE = /^[a-z][a-z0-9_]{2,63}$/;
   const HEX_ID_RE = /^[0-9a-f]{16,}$/i;
   const BAD_DESC_INPUTS = new Set(["cwd", "string", "number", "object", "array", "pool", "repo"]);
@@ -116,7 +117,7 @@ export async function runSurfaceWatch(
       .filter((s) => {
         if (s.retired === true || s.role === "walk") return false;
         const tgt = typeof s.target === "string" ? s.target : "";
-        if (!tgt || BOOKKEEPING_SHAPES.has(tgt) || drawnShapes.has(tgt) || SYNTH_BENCH_RE.test(tgt)) return false;
+        if (!tgt || BOOKKEEPING_SHAPES.has(tgt) || drawnShapes.has(tgt) || SYNTH_BENCH_RE.test(tgt) || INTERMEDIATE_DESC_RE.test(tgt)) return false;
         if (s.role === "described") {
           if (!VALID_DESC_TARGET_RE.test(tgt)) return false;
           const ins = [s.inputs ?? []].flat().map((e) => typeof e === "object" && e !== null ? String((e as { shape?: unknown }).shape ?? "") : String(e ?? "")).filter(Boolean);
