@@ -130,11 +130,23 @@ impulsesRouter.post("/resolve", requireCaller("/v2/impulses/resolve"), async (c)
       if (!id || answer === undefined) return c.json({ error: "question_id and answer are required" }, 422);
       if (!getQuestion(id)) return c.json({ error: "question not found" }, 404);
       const inboundAuth = c.req.header("authorization") ?? undefined;
-      const walRes = await writeWal({ shape: "uiAnswer", question_id: id, answer }, "person", inboundAuth);
+      // Provenance: cite the uiQuestion WAL row this answer answers so the
+      // uiAnswer links into the asking episode instead of floating rootless.
+      let qRef: string | undefined;
+      const qRead = await resolveDiscovery({ type: "record_read", shape: "uiQuestion", where: { question_id: id }, limit: 1 });
+      if (qRead.ok) {
+        const rid = unwrapRows(qRead.body).at(-1)?.id;
+        if (typeof rid === "string") qRef = rid;
+      }
+      const walRes = await writeWal({ shape: "uiAnswer", question_id: id, answer, ...(qRef ? { input_refs: [qRef] } : {}) }, "person", inboundAuth);
       if (walRes.status === 401 || walRes.status === 403) {
         return c.json({ error: "person_credential_required", detail: walRes.body }, walRes.status as 403);
       }
       const q = recordAnswer(id, answer);
+      // Demand: uiAnswer alone is not an active ask root, so a person answering
+      // a uiQuestion wakes 0 episodes. Emit a world_changed demand linked to
+      // the answered question so the walk wakes when a person answers.
+      await writeWal({ shape: "world_changed", what: `person answered uiQuestion ${id}`, question_id: id, ...(qRef ? { input_refs: [qRef] } : {}) }, "person", inboundAuth);
       return c.json({ resolved: true, shape: "uiAnswer", question: q });
     }
     case "renderPolicy":
