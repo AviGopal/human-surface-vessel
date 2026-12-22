@@ -102,7 +102,7 @@ export async function runSurfaceWatch(
     "outcome", "due", "attempt_explanation", "interpolate", "llm_completion",
   ]);
   const SYNTH_BENCH_RE = /^(?:wh|z)_[0-9a-f]{8}_/;
-  const INTERMEDIATE_DESC_RE = /^(?:target_inspect|activity_template)_/;
+  const INTERMEDIATE_DESC_RE = /^(?:target_inspect|activity_template|target_descriptor)_/;
   const VALID_DESC_TARGET_RE = /^[a-z][a-z0-9_]{2,63}$/;
   const HEX_ID_RE = /^[0-9a-f]{16,}$/i;
   const BAD_DESC_INPUTS = new Set(["cwd", "string", "number", "object", "array", "pool", "repo"]);
