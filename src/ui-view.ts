@@ -115,7 +115,8 @@ export async function buildUiViewAsync(resolveFn = resolveDiscovery): Promise<Ui
         const qs = listQuestions(e.pointer.open === true ? true : undefined);
         return { title, shape, ok: true, count: qs.length, folded: e.folded === true };
       }
-      const res = await resolveFn({ ...e.pointer });
+      const showBound = typeof e.show === "number" && e.show > 0 ? Math.min(e.show, 50) : 12;
+      const res = await resolveFn({ ...e.pointer, limit: showBound });
       return { title, shape, ok: res.ok, count: res.ok ? unwrapRows(res.body).length : 0, folded: e.folded === true };
     }),
   );
