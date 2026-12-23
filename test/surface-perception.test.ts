@@ -85,6 +85,18 @@ describe("Gen-2 human-surface-vessel perception and surface_watch", () => {
   });
 });
 
+test("[MUST-FAIL] buildUiViewAsync bounds landing entry reads with the entry's show limit", async () => {
+  clearViewsForTests();
+  const seen: Array<Record<string, unknown>> = [];
+  const fakeResolve = async (ptr: Record<string, unknown>) => {
+    if (ptr.type === "record_read") seen.push({ ...ptr });
+    return { ok: true, status: 200, body: [] };
+  };
+  await buildUiViewAsync(fakeResolve);
+  expect(seen.find((p) => p.shape === "request")?.limit).toBe(10);
+  expect(seen.find((p) => p.shape === "activity_template")?.limit).toBe(12);
+});
+
 test("[MUST-FAIL] discovery registration does not auto-chain uiView_write from uiViewState", async () => {
   const { REGISTRATION_PAYLOAD } = await import("../src/discovery-registration.ts");
   expect(REGISTRATION_PAYLOAD.shape_consumes).toEqual({});
